@@ -163,6 +163,51 @@ gives 13.4 kg·cm (too tight); the long ease-out gives **10.55 kg·cm, a 2.37× 
 
 ## Cam (component `Cam`) — BUILT AND VERIFIED
 
+### ▶ Rev 2026-12-04 — CURRENT (the tables below this box are the original v49 cam)
+
+Why: the pusher grew to `push_arm_long` 26.25 and the cam squeezed the hose at rest, and
+the horn is mounted reversed on the 25T spline, which puts the cam **3.4° CCW (seen from above)**
+at rest. The horn offset is modelled as **`DS3225 Servo/Rigid 2` angle 3.4 deg**.
+
+| | old | **new** |
+|---|---|---|
+| low dwell `cam_base_r` | 22.003 | **18.0413** |
+| pinch dwell `cam_peak_r` | 33.651 | **33.651 (unchanged)** |
+| lift `cam_lift` | 11.648 | **15.6097** |
+| arm rest angle | 0° | **+5.169°** |
+| push face at rest (Y) | −69.750 | **−66.750 → 3.000 mm further off the hose** |
+| push face at pinch (Y) | −79.498 | **−79.498 (unchanged)** |
+
+- **Ramp law, asymmetric:** accel 2×ACC for e1 16.859°, cruise at v 0.34913 mm/deg, then the
+  **same decel as before** (ACC 0.010354 mm/deg²) for e2 33.719°. Dwell edges still at ψ ±97.36,
+  β 70°. From φ 40 to the pinch the arm angle matches the old cam exactly, so torque at the
+  high-force end is unchanged. Cruise pressure angle is ~30°, but only where the hose is not
+  loaded yet.
+- **Profile turned +3.4° in `Cam/Sketch1` coordinates (−3.4° in world) against the horn
+  pocket and screw holes**, so with the horn at 3.4° the profile sits square at rest and
+  ±80° lands symmetric.
+- **The rest is set by the ARM FLAT, not the push pad.** A planar face on the arm, tangent to
+  the r6 push pad and running back toward the hub, drops onto the pusher's corner once the arm
+  turns positive. At r 18.502 (pad-only math) that flat limited the retract to 2.669 mm; r
+  18.0413 / +5.169° was solved against the real arm body with booleans.
+- `Revolute 1` / `Revolute 2` max limit raised **5° → 6°** so the model can reach the +5.169° rest.
+  Slider rest values were left at 1.00 (new touching value is −0.90).
+- Verified with temporary-body booleans in the TRUE frame (cam turned back 3.4°, see below):
+  15 matched poses φ −90…+90 on both stations only touch (≤ 0.0001 mm³), with +0.3° probes at
+  3.9–8.8 mm³. Arm at +5.169° clears housing, sleeve, plate, hose and the other station.
+  Splines within 0.00117 mm of the law, 71 faces, volume 33091.7178 mm³.
+
+⚠ **CAD display double-rotates the cam.** `Cam/Sketch1` sits on a face of the horn (`Arm`) in
+assembly context AND the Cam is rigid-jointed to the horn, so the 3.4° horn angle is applied
+twice: on screen the cam shows at 6.8° and its pocket sits 3.4° off the horn. **The printed part
+is correct**: pocket, holes and profile are consistent within the part. Verify in a frame
+rotated −3.4° about the shaft until the display is fixed.
+
+⚠ Pre-existing, not from this rev: `Push Arm Feed` overlaps `Hose Housing Bottom Feed` by
+2.6–3.0 mm³ at both rest and pinch.
+
+---
+
 Servo axis (9.5, 0). ψ measured from +X about that axis.
 
 | segment | ψ range | width | R |
