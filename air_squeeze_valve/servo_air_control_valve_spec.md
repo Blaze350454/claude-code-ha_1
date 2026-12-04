@@ -192,16 +192,26 @@ at rest. The horn offset is modelled as **`DS3225 Servo/Rigid 2` angle 3.4 deg**
   18.0413 / +5.169° was solved against the real arm body with booleans.
 - `Revolute 1` / `Revolute 2` max limit raised **5° → 6°** so the model can reach the +5.169° rest.
   Slider rest values were left at 1.00 (new touching value is −0.90).
-- Verified with temporary-body booleans in the TRUE frame (cam turned back 3.4°, see below):
+- Verified with temporary-body booleans (first in a corrected frame, then again in the live model
+  after the joint fix below):
   15 matched poses φ −90…+90 on both stations only touch (≤ 0.0001 mm³), with +0.3° probes at
   3.9–8.8 mm³. Arm at +5.169° clears housing, sleeve, plate, hose and the other station.
   Splines within 0.00117 mm of the law, 71 faces, volume 33091.7178 mm³.
 
-⚠ **CAD display double-rotates the cam.** `Cam/Sketch1` sits on a face of the horn (`Arm`) in
-assembly context AND the Cam is rigid-jointed to the horn, so the 3.4° horn angle is applied
-twice: on screen the cam shows at 6.8° and its pocket sits 3.4° off the horn. **The printed part
-is correct**: pocket, holes and profile are consistent within the part. Verify in a frame
-rotated −3.4° about the shaft until the display is fixed.
+✅ **CAD double-rotation FIXED 2026-12-04.** `Cam/Sketch1` sits on a face of the horn (`Arm`) in
+assembly context, and the old Cam↔horn joint (`Rigid 2`, timeline item 42) gripped a cam BODY
+edge, so it had to come *after* the cam's sketches. Sketch1 took the horn's 3.4° at item 33, then
+the joint turned the whole cam another 3.4°, so the cam showed at 6.8° with its pocket 3.4° off the
+horn. **Fix:** deleted that joint (count −1, no cascade), added an **as-built rigid `Rigid 2`
+Cam↔`DS3225 Servo:1+Arm:1`** (no body geometry) and **reordered it to item 33, before
+`Cam/Sketch1`**. Now the cam occurrence is at 0°, its screw hole sits on the horn screw
+(−14.5074, −1.4352 vs −14.5074, −1.4353), and the profile is square in the live model.
+Volume and faces are unchanged, and the matched sweep runs in raw world with no correction.
+**Don't recreate an edge-to-edge cam joint after the cam sketches.**
+⚠ Could not prove a later horn-angle change carries through: `DS3225 Servo/Rigid 2` is outside
+this doc's main timeline. Editing it via the API moved the horn without rebuilding the cam, and a
+forced rebuild left the servo half-solved until it was restored to 3.4 deg. After any horn
+change, re-check the cam screw hole against `Arm Attach Screw`.
 
 ⚠ Pre-existing, not from this rev: `Push Arm Feed` overlaps `Hose Housing Bottom Feed` by
 2.6–3.0 mm³ at both rest and pinch.
