@@ -94,15 +94,17 @@ tent_control_safety:
               - script.run_feed_cycle
               - script.run_feed_now
               - script.run_flush_now
+              - script.tent_test_cycle
               - script.tent_feed_line_open
               - script.tent_flush_line_open
-        # Cancelling Feed/Flush Now skips their own shutdown, so clear their flags
-        # or the next button press reads as a "stop" toggle.
+        # Cancelling Feed/Flush Now or the test cycle skips their own shutdown, so
+        # clear their flags or the next button press reads as a "stop" toggle.
         - action: input_boolean.turn_off
           target:
             entity_id:
               - input_boolean.feed_now_running
               - input_boolean.flush_now_running
+              - input_boolean.tent_test_cycle_running
         - action: valve.close_valve
           target:
             label_id:

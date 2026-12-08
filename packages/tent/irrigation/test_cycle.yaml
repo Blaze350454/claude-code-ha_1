@@ -1,0 +1,257 @@
+tent_irrigation_test_cycle:
+  # Commissioning test loop (2026-12-08, user spec). One press of the dashboard
+  # button starts it, a second press stops it (same toggle pattern as Feed Now).
+  #
+  # One cycle, repeated until stopped:
+  #   feed 2 min -> wait 2 min -> flush 1 min (drain open for the last 30 s)
+  #   -> wait 5 min -> air to flush tank 30 s -> air to feed tank 30 s
+  #   -> wait 5 min -> next cycle
+  #
+  # Times live in the variables block at the top of the script.
+  #
+  # Each cycle refuses to start a pump step on a dry tank, and a pump step ends
+  # early if its tank runs dry. Flood Stop and the run-time watchdog both cancel
+  # this script. Starting it also arms the protective automations it relies on
+  # (run-time watchdog, table drain pump, dry blocks, startup recovery), which
+  # All Off had left switched off.
+
+  input_boolean:
+    tent_test_cycle_running:
+      name: "Irrigation Test Cycle Running"
+      icon: mdi:test-tube
+
+  script:
+    tent_test_cycle:
+      alias: Irrigation Test Cycle
+      # restart mode = the button toggles: a second press restarts the script,
+      # which hits the stop branch below and shuts everything off.
+      mode: restart
+      icon: mdi:test-tube
+      variables:
+        feed_seconds: 120
+        gap_seconds: 120
+        flush_seconds: 60
+        drain_seconds: 30
+        rest_seconds: 300
+        air_flush_minutes: 0.5
+        air_feed_minutes: 0.5
+      sequence:
+        # --- Toggle OFF: already running -> stop everything ---
+        - if:
+            - condition: state
+              entity_id: input_boolean.tent_test_cycle_running
+              state: 'on'
+          then:
+            - action: script.tent_test_cycle_shutdown
+            - stop: "Test cycle stopped by user"
+
+        # --- Start guards: one pump, so nothing else may hold it ---
+        - if:
+            - condition: or
+              conditions:
+                - condition: state
+                  entity_id: script.run_feed_cycle
+                  state: 'on'
+                - condition: state
+                  entity_id: input_boolean.feed_now_running
+                  state: 'on'
+                - condition: state
+                  entity_id: input_boolean.flush_now_running
+                  state: 'on'
+          then:
+            - action: notify.mobile_app_sm_a166w
+              data:
+                title: Test Cycle Blocked
+                message: A feed, Feed Now or Flush Now is running. Wait for it to finish.
+            - stop: "Another irrigation run holds the pump"
+
+        # --- Arm the protective automations (idempotent) ---
+        - action: automation.turn_on
+          target:
+            entity_id:
+              - automation.tent_irrigation_watchdog
+              - automation.tent_irrigation_table_drain_pump
+              - automation.tent_irrigation_block_table_drain_pump_when_dry
+              - automation.tent_irrigation_block_feed_when_reservoir_dry
+              - automation.tent_irrigation_block_flush_when_reservoir_dry
+              - automation.tent_irrigation_startup_recovery
+
+        - action: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.tent_test_cycle_running
+
+        - repeat:
+            while:
+              - condition: state
+                entity_id: input_boolean.tent_test_cycle_running
+                state: 'on'
+            sequence:
+              # ---------------- FEED ----------------
+              - if:
+                  - condition: state
+                    entity_id: binary_sensor.feed_reservoir_dry
+                    state: 'on'
+                then:
+                  - action: notify.mobile_app_sm_a166w
+                    data:
+                      title: Test Cycle Stopped — Feed Tank Dry
+                      message: "Stopped before the feed of cycle {{ repeat.index }}."
+                  - action: script.tent_test_cycle_shutdown
+                  - stop: "Feed reservoir dry"
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.tent_irrigation_status
+                data:
+                  value: "Test {{ repeat.index }} — Feeding"
+              - action: script.tent_feed_line_open
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.feed_pump_irrigation_tent
+              - wait_template: "{{ is_state('binary_sensor.feed_reservoir_dry', 'on') }}"
+                timeout: "{{ feed_seconds }}"
+                continue_on_timeout: true
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.feed_pump_irrigation_tent
+              - action: script.tent_feed_line_close
+
+              # ---------------- WAIT ----------------
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.tent_irrigation_status
+                data:
+                  value: "Test {{ repeat.index }} — Waiting to flush"
+              - delay:
+                  seconds: "{{ gap_seconds }}"
+
+              # ---------------- FLUSH ----------------
+              - if:
+                  - condition: state
+                    entity_id: binary_sensor.flush_reservoir_dry
+                    state: 'on'
+                then:
+                  - action: notify.mobile_app_sm_a166w
+                    data:
+                      title: Test Cycle Stopped — Flush Tank Dry
+                      message: "Stopped before the flush of cycle {{ repeat.index }}."
+                  - action: script.tent_test_cycle_shutdown
+                  - stop: "Flush reservoir dry"
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.tent_irrigation_status
+                data:
+                  value: "Test {{ repeat.index }} — Flushing"
+              - action: script.tent_flush_line_open
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.feed_pump_irrigation_tent
+              # Drain closed for the first part of the flush.
+              - wait_template: "{{ is_state('binary_sensor.flush_reservoir_dry', 'on') }}"
+                timeout: "{{ [flush_seconds - drain_seconds, 0] | max }}"
+                continue_on_timeout: true
+              # Drain open for the last drain_seconds, skipped if the tank ran dry.
+              - if:
+                  - condition: state
+                    entity_id: binary_sensor.flush_reservoir_dry
+                    state: 'off'
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: input_text.tent_irrigation_status
+                    data:
+                      value: "Test {{ repeat.index }} — Flushing, drain open"
+                  - action: valve.open_valve
+                    target:
+                      entity_id: valve.flush_drain_valve_irrigation_tent
+                  - wait_template: "{{ is_state('binary_sensor.flush_reservoir_dry', 'on') }}"
+                    timeout: "{{ drain_seconds }}"
+                    continue_on_timeout: true
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.feed_pump_irrigation_tent
+              - action: script.tent_flush_line_close
+              - action: valve.close_valve
+                target:
+                  entity_id: valve.flush_drain_valve_irrigation_tent
+
+              # ---------------- REST ----------------
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.tent_irrigation_status
+                data:
+                  value: "Test {{ repeat.index }} — Resting before air"
+              - delay:
+                  seconds: "{{ rest_seconds }}"
+
+              # ---------------- AIR ----------------
+              # tent_air_burst routes the diverter, runs the air pump, and puts the
+              # diverter back to Both Open. Called directly, so each one finishes
+              # before the next step.
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.tent_irrigation_status
+                data:
+                  value: "Test {{ repeat.index }} — Air to flush tank"
+              - action: script.tent_air_burst
+                data:
+                  tank: flush
+                  minutes: "{{ air_flush_minutes }}"
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.tent_irrigation_status
+                data:
+                  value: "Test {{ repeat.index }} — Air to feed tank"
+              - action: script.tent_air_burst
+                data:
+                  tank: feed
+                  minutes: "{{ air_feed_minutes }}"
+
+              # ---------------- REST ----------------
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.tent_irrigation_status
+                data:
+                  value: "Test {{ repeat.index }} done — Resting before next feed"
+              - delay:
+                  seconds: "{{ rest_seconds }}"
+
+    # Everything off, valves closed, diverter to its idle position, flag cleared.
+    # Used by the stop press and by the dry-tank stops.
+    tent_test_cycle_shutdown:
+      alias: Irrigation Test Cycle — Shutdown
+      mode: single
+      sequence:
+        # The line-open scripts run on their own (queued) and the feed one waits
+        # 5 s before opening FEED-RETURN, so stop them or they reopen a valve.
+        - action: script.turn_off
+          target:
+            entity_id:
+              - script.tent_air_burst
+              - script.tent_feed_line_open
+              - script.tent_flush_line_open
+        - action: switch.turn_off
+          target:
+            entity_id:
+              - switch.feed_pump_irrigation_tent
+              - switch.air_pump_irrigation_tent
+        - action: valve.close_valve
+          target:
+            entity_id:
+              - valve.feed_valve_irrigation_tent
+              - valve.feed_return_valve_irrigation_tent
+              - valve.flush_valve_irrigation_tent
+              - valve.flush_drain_valve_irrigation_tent
+        - action: select.select_option
+          continue_on_error: true
+          target:
+            entity_id: select.air_route_irrigation_tent
+          data:
+            option: "Both Open"
+        - action: input_boolean.turn_off
+          target:
+            entity_id: input_boolean.tent_test_cycle_running
+        - action: input_text.set_value
+          target:
+            entity_id: input_text.tent_irrigation_status
+          data:
+            value: Idle

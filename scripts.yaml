@@ -142,14 +142,17 @@ run_feed_cycle:
       - condition: state
         entity_id: input_boolean.flush_now_running
         state: 'on'
+      - condition: state
+        entity_id: input_boolean.tent_test_cycle_running
+        state: 'on'
     then:
     - action: notify.mobile_app_sm_a166w
       data:
         title: Scheduled Feed Skipped
         message: >
-          A manual {{ 'Feed Now' if is_state('input_boolean.feed_now_running', 'on')
-          else 'Flush Now' }} is running, so this scheduled feed was skipped.
-    - stop: "Manual Feed Now / Flush Now running"
+          A manual Feed Now, Flush Now or test cycle is running, so this
+          scheduled feed was skipped.
+    - stop: "Manual Feed Now / Flush Now / test cycle running"
   - if:
     - condition: state
       entity_id: binary_sensor.feed_reservoir_dry
@@ -411,9 +414,12 @@ run_flush_now:
       - condition: state
         entity_id: script.run_feed_cycle
         state: 'on'
-      # One pump: a Feed Now holds it.
+      # One pump: a Feed Now or the test cycle holds it.
       - condition: state
         entity_id: input_boolean.feed_now_running
+        state: 'on'
+      - condition: state
+        entity_id: input_boolean.tent_test_cycle_running
         state: 'on'
     then:
     - action: notify.mobile_app_sm_a166w
@@ -549,17 +555,22 @@ run_feed_now:
         title: Feed Blocked — Feed Cycle Running
         message: A scheduled feed cycle is in progress. Wait for it to finish.
     - stop: "Feed cycle in progress"
-  # One pump: a Flush Now holds it.
+  # One pump: a Flush Now or the test cycle holds it.
   - if:
-    - condition: state
-      entity_id: input_boolean.flush_now_running
-      state: 'on'
+    - condition: or
+      conditions:
+      - condition: state
+        entity_id: input_boolean.flush_now_running
+        state: 'on'
+      - condition: state
+        entity_id: input_boolean.tent_test_cycle_running
+        state: 'on'
     then:
     - action: notify.mobile_app_sm_a166w
       data:
-        title: Feed Blocked — Flush Running
-        message: A Flush Now is in progress. Wait for it to finish.
-    - stop: "Flush in progress"
+        title: Feed Blocked — Flush or Test Running
+        message: A Flush Now or the irrigation test cycle is in progress. Wait for it to finish.
+    - stop: "Flush or test cycle in progress"
   - if:
     - condition: state
       entity_id: binary_sensor.feed_reservoir_dry
