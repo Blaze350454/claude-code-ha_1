@@ -1,0 +1,195 @@
+# Fairy Lights Kitchen — named presets for the ESP's "Custom" pattern (2026-12-08).
+#
+# The ESP (fairy-lights-kitchen) owns five pattern sliders: Bright level, Dim level, Fade time,
+# On time, Off time. A preset is a saved set of those five, with a name. Presets live in the
+# attributes of sensor.fairy_lights_presets, a trigger-based template sensor, because HA restores
+# a trigger-based template entity's state AND attributes after a restart (template docs, 2026.12).
+#
+#   select.fairy_lights_preset          dropdown: "Custom" + every preset name. Picking one sets
+#                                       the five sliders and starts the Custom effect.
+#   input_text.fairy_lights_preset_name name box for "Save as".
+#   script.fairy_lights_preset_save     saves the five current slider values under that name.
+#   script.fairy_lights_preset_delete   deletes the preset that is selected now.
+#
+# Moving a slider away from the selected preset's values flips the dropdown back to "Custom".
+# Everything changes through one event, fairy_lights_preset, with data.action select/save/delete.
+
+fairy_lights_presets:
+  template:
+    - triggers:
+        - trigger: event
+          event_type: fairy_lights_preset
+        - trigger: homeassistant
+          event: start
+        - trigger: event
+          event_type: event_template_reloaded
+      sensor:
+        - name: Fairy lights presets
+          unique_id: fairy_lights_presets
+          icon: mdi:playlist-star
+          # State = the preset selected now ("Custom" when the sliders match none).
+          state: >
+            {% set d = trigger.event.data if trigger.platform == 'event' else {} %}
+            {% set prev = this.state if this.state not in ['unknown', 'unavailable', '', none] else 'Custom' %}
+            {% if d.action is defined and d.action in ['select', 'save'] and d.name %}
+              {{ d.name }}
+            {% elif d.action is defined and d.action == 'delete' and d.name == prev %}
+              Custom
+            {% else %}
+              {{ prev }}
+            {% endif %}
+          attributes:
+            presets: >
+              {% set seed = {
+                'Breathe': {'bright': 100, 'dim': 5,  'fade': 2.5, 'on': 0,    'off': 0},
+                'Pulse':   {'bright': 100, 'dim': 10, 'fade': 0.5, 'on': 0,    'off': 0},
+                'Flash':   {'bright': 100, 'dim': 0,  'fade': 0,   'on': 0.25, 'off': 0.25}
+              } %}
+              {% set cur = this.attributes.presets
+                 if this.attributes is defined and this.attributes.presets is defined
+                    and this.attributes.presets is mapping
+                 else seed %}
+              {% set d = trigger.event.data if trigger.platform == 'event' else {} %}
+              {% if d.action is defined and d.action == 'save' and d.name and d.name != 'Custom' %}
+                {% set vals = {'bright': d.bright | float(100), 'dim': d.dim | float(0),
+                               'fade': d.fade | float(0), 'on': d.on | float(0),
+                               'off': d.off | float(0)} %}
+                {{ dict((cur.items() | rejectattr('0', 'eq', d.name) | list) + [(d.name, vals)]) }}
+              {% elif d.action is defined and d.action == 'delete' and d.name %}
+                {{ dict(cur.items() | rejectattr('0', 'eq', d.name) | list) }}
+              {% else %}
+                {{ cur }}
+              {% endif %}
+
+    - select:
+        - name: Fairy lights preset
+          unique_id: fairy_lights_preset_select
+          icon: mdi:playlist-play
+          state: "{{ states('sensor.fairy_lights_presets') }}"
+          options: >
+            {{ ['Custom'] + ((state_attr('sensor.fairy_lights_presets', 'presets') or {}).keys() | list) }}
+          select_option:
+            - action: script.fairy_lights_preset_apply
+              data:
+                name: "{{ option }}"
+
+  input_text:
+    fairy_lights_preset_name:
+      name: Fairy lights preset name
+      icon: mdi:form-textbox
+      max: 40
+
+  script:
+    fairy_lights_preset_apply:
+      alias: Fairy lights — apply preset
+      icon: mdi:playlist-play
+      mode: restart
+      fields:
+        name:
+          description: Preset name, or "Custom" to keep the sliders as they are.
+          example: Breathe
+      sequence:
+        - variables:
+            p: "{{ (state_attr('sensor.fairy_lights_presets', 'presets') or {}).get(name) }}"
+        - if: "{{ p is mapping }}"
+          then:
+            - action: number.set_value
+              target: {entity_id: number.fairy_lights_kitchen_bright_level}
+              data: {value: "{{ p.bright }}"}
+            - action: number.set_value
+              target: {entity_id: number.fairy_lights_kitchen_dim_level}
+              data: {value: "{{ p.dim }}"}
+            - action: number.set_value
+              target: {entity_id: number.fairy_lights_kitchen_fade_time}
+              data: {value: "{{ p.fade }}"}
+            - action: number.set_value
+              target: {entity_id: number.fairy_lights_kitchen_on_time}
+              data: {value: "{{ p.on }}"}
+            - action: number.set_value
+              target: {entity_id: number.fairy_lights_kitchen_off_time}
+              data: {value: "{{ p.off }}"}
+            - action: light.turn_on
+              target: {entity_id: light.fairy_lights_kitchen}
+              data: {effect: Custom}
+        # Recorded after the sliders are set, so the drift check below compares against it.
+        - event: fairy_lights_preset
+          event_data:
+            action: select
+            name: "{{ name if p is mapping else 'Custom' }}"
+
+    fairy_lights_preset_save:
+      alias: Fairy lights — save preset
+      icon: mdi:content-save
+      mode: queued
+      fields:
+        name:
+          description: Name to save under. Empty = the name box on the dashboard.
+          example: Pulse fast
+      sequence:
+        - variables:
+            n: >
+              {{ (name if name is defined and name else states('input_text.fairy_lights_preset_name')) | trim }}
+        - condition: template
+          value_template: "{{ n not in ['', 'Custom', 'unknown', 'unavailable'] }}"
+        - event: fairy_lights_preset
+          event_data:
+            action: save
+            name: "{{ n }}"
+            bright: "{{ states('number.fairy_lights_kitchen_bright_level') }}"
+            dim: "{{ states('number.fairy_lights_kitchen_dim_level') }}"
+            fade: "{{ states('number.fairy_lights_kitchen_fade_time') }}"
+            "on": "{{ states('number.fairy_lights_kitchen_on_time') }}"
+            "off": "{{ states('number.fairy_lights_kitchen_off_time') }}"
+        - action: input_text.set_value
+          target: {entity_id: input_text.fairy_lights_preset_name}
+          data: {value: ""}
+
+    fairy_lights_preset_delete:
+      alias: Fairy lights — delete selected preset
+      icon: mdi:delete
+      mode: queued
+      sequence:
+        - variables:
+            n: "{{ states('sensor.fairy_lights_presets') }}"
+        - condition: template
+          value_template: "{{ n not in ['Custom', 'unknown', 'unavailable', ''] }}"
+        - event: fairy_lights_preset
+          event_data:
+            action: delete
+            name: "{{ n }}"
+
+  automation:
+    - id: fairy_lights_preset_drift
+      alias: Fairy lights — slider moved off the preset
+      description: >
+        When a pattern slider changes and the five values no longer match the selected preset,
+        show "Custom" in the dropdown. Waits 2 s first, so a preset being applied (five sliders
+        set one after another) has finished before the comparison.
+      mode: restart
+      triggers:
+        - trigger: state
+          entity_id:
+            - number.fairy_lights_kitchen_bright_level
+            - number.fairy_lights_kitchen_dim_level
+            - number.fairy_lights_kitchen_fade_time
+            - number.fairy_lights_kitchen_on_time
+            - number.fairy_lights_kitchen_off_time
+      actions:
+        - delay: {seconds: 2}
+        - variables:
+            sel: "{{ states('sensor.fairy_lights_presets') }}"
+            p: "{{ (state_attr('sensor.fairy_lights_presets', 'presets') or {}).get(sel) }}"
+            differs: >
+              {% if p is not mapping %}false{% else %}
+              {{ (states('number.fairy_lights_kitchen_bright_level') | float(-1) - p.bright) | abs > 0.01
+                 or (states('number.fairy_lights_kitchen_dim_level') | float(-1) - p.dim) | abs > 0.01
+                 or (states('number.fairy_lights_kitchen_fade_time') | float(-1) - p.fade) | abs > 0.01
+                 or (states('number.fairy_lights_kitchen_on_time') | float(-1) - p.on) | abs > 0.01
+                 or (states('number.fairy_lights_kitchen_off_time') | float(-1) - p.off) | abs > 0.01 }}
+              {% endif %}
+        - condition: template
+          value_template: "{{ differs }}"
+        - event: fairy_lights_preset
+          event_data:
+            action: select
+            name: Custom
