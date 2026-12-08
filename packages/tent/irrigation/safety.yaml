@@ -70,14 +70,29 @@ tent_irrigation_safety:
           for:
             minutes: 10
       actions:
-        - action: script.stop_alternating
+        # Cancel every script that drives a pump or valve FIRST, so none of them
+        # can reopen something after the trip (2026-12-08 audit: Flush Now could
+        # reopen the drain, a burst could restart a stir pump).
         - action: script.turn_off
           target:
             entity_id:
               - script.run_feed_cycle
+              - script.run_feed_now
+              - script.run_flush_now
               - script.tent_feed_line_open
               - script.tent_flush_line_open
+              - script.tent_air_burst
+              - script.tent_stir_burst
+              - script.run_night_pulse
           data: {}
+        # Cancelling Feed/Flush Now skips their own shutdown; clear their flags
+        # or the next button press reads as a "stop" toggle.
+        - action: input_boolean.turn_off
+          target:
+            entity_id:
+              - input_boolean.feed_now_running
+              - input_boolean.flush_now_running
+        - action: script.stop_alternating
         - action: switch.turn_off
           target:
             entity_id:
@@ -96,6 +111,15 @@ tent_irrigation_safety:
               - valve.flush_fill_valve_irrigation_tent
               - valve.flush_drain_valve_irrigation_tent
               - valve.feed_return_valve_irrigation_tent
+        # A cancelled air burst skips its own reset, so put the diverter back to
+        # its idle position here. continue_on_error: an offline ESP must not stop
+        # the alert below.
+        - action: select.select_option
+          continue_on_error: true
+          target:
+            entity_id: select.air_route_irrigation_tent
+          data:
+            option: "Both Open"
         - action: input_text.set_value
           target:
             entity_id: input_text.tent_irrigation_status

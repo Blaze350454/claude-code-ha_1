@@ -131,6 +131,25 @@ tent_stir_burst:
 run_feed_cycle:
   alias: Run Feed Cycle
   sequence:
+  # One pump (2026-12-08 audit): a manual Feed Now or Flush Now holds the pump
+  # and the line valves. Skip this feed rather than fight over them.
+  - if:
+    - condition: or
+      conditions:
+      - condition: state
+        entity_id: input_boolean.feed_now_running
+        state: 'on'
+      - condition: state
+        entity_id: input_boolean.flush_now_running
+        state: 'on'
+    then:
+    - action: notify.mobile_app_sm_a166w
+      data:
+        title: Scheduled Feed Skipped
+        message: >
+          A manual {{ 'Feed Now' if is_state('input_boolean.feed_now_running', 'on')
+          else 'Flush Now' }} is running, so this scheduled feed was skipped.
+    - stop: "Manual Feed Now / Flush Now running"
   - if:
     - condition: state
       entity_id: binary_sensor.feed_reservoir_dry
