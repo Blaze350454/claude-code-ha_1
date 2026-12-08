@@ -3,6 +3,11 @@
 __pycache__/
 *.pyc
 storage/document_chunks_cache.pkl
+# Crawled docs for the home-assistant MCP: regenerated weekly by refresh_ha_docs.py,
+# so they live on disk only (a tracked copy would leave the tree dirty every week).
+storage/*.md
+storage/_refresh/
+storage/refresh_ha_docs.*
 
 # Credentials
 .claude/mcp.json
