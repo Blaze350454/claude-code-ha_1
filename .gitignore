@@ -51,3 +51,6 @@ custom_components/
 # OGB integration runtime data (logs, local state)
 ogb_data/
 *.bak*
+
+# Bambu Lab print/timelapse cache (large, personal; repo is public)
+/media/
