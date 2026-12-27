@@ -20,7 +20,6 @@ template: !include_dir_merge_list templates/
 # YAML-mode so Claude can edit it directly via the deploy pipeline;
 # finalized cards get copy-pasted from AI into UI-managed dashboards.
 lovelace:
-  mode: storage
   dashboards:
     ai-sandbox:
       mode: yaml

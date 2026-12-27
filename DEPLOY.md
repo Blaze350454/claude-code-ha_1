@@ -35,7 +35,7 @@ Do not deploy to the VM if either job failed.
 ## 3. Deploy to VM
 
 **A cron auto-deploys for you.** `*/15 * * * * /home/brakka/pull-ha.sh`
-runs every 15 min: it `git pull`s, and **restarts HA only when warranted**:
+runs every 15 min (at :05, :20, :35, :50): it `git pull`s, and **restarts HA only when warranted**:
 
 - **No new commits** → nothing.
 - **New commits touch only CI / docs / git metadata** (`ci/`, `.github/`,
@@ -47,10 +47,11 @@ runs every 15 min: it `git pull`s, and **restarts HA only when warranted**:
   ticks) so a deploy can't interrupt irrigation, then restarts regardless.
 
 So after a `git push`, a runtime change goes live within ≤15 min on its own.
-Log: `/home/brakka/pull.log`. Original script: `pull-ha.sh.bak`.
+Log: `/home/brakka/pull.log`. If pulls keep failing
+for an hour, your phone gets an alert.
 
-The deferral needs a long-lived token to read HA's state. It's **off until you
-create one** — without it the script restarts immediately (no defer). Enable:
+The deferral needs a long-lived token to read HA's state. If the token is missing
+or stops working, the restart **waits** and an alert goes out. To create or replace it:
 
 ```bash
 # on the VM, paste a long-lived access token (HA → profile → create token):
@@ -119,15 +120,16 @@ pulled the bad commit yet.)
 
 `/home/brakka/backup-ha.sh` runs at 2 AM via cron. It:
 
-1. `git pull --rebase` — picks up anything pushed from Windows during the day.
-2. `git add -A && git commit` — captures UI-edited state (dashboards, etc.).
+1. `git add -A && git commit` — captures UI-edited state (dashboards, etc.). It refuses,
+   and alerts, if a change looks like a credential, is very large, or touches many files.
+2. `git pull --rebase` — picks up anything pushed from Windows during the day.
 3. `git push` — sends VM-side changes back to GitHub.
 
 Log: `/home/brakka/backup.log`.
 
 If Windows and VM both edit the same file the same day, the 2 AM rebase
 handles clean cases automatically. A true conflict will abort the backup
-and leave a message in the log — resolve manually on the VM.
+and send an alert to your phone — resolve manually on the VM.
 
 ## Things that are NOT in git
 

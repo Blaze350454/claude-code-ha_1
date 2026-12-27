@@ -35,6 +35,9 @@ printer_bambu:
         - trigger: state
           entity_id:
             - sensor.current_stage_p1s
+          not_from:
+            - unavailable
+            - unknown
           to:
             - idle
           for:
@@ -45,8 +48,9 @@ printer_bambu:
       # timelapse condition is replaced by disabling this automation from the
       # UI (the per-automation toggle) while the starter is in the chamber.
       # History: cutting switch.bambu mid-measurement ended starter feed 9 on
-      # 2026-08-23 16:30. The trigger still counts unavailable -> idle, so an
-      # HA restart or a wifi blip can arm it without a print having run.
+      # 2026-08-23 16:30. Since 2026-12-27 the trigger ignores unavailable or
+      # unknown -> idle, so an HA restart or a wifi blip no longer arms it. The
+      # other side of that: a restart in the 30 min after a print leaves it on.
       conditions: []
       actions:
         - action: switch.turn_off
