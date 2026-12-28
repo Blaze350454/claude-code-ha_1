@@ -52,7 +52,7 @@ tent_control_watchdogs:
           flood_board: "Flood sensor board grow-tent-one (table floats + drain pump): NO flood protection"
           power_strip_c074: "HS300 power strip [c074 — Tent Irrigation Power Strip] cloud connection lost"
         hint:
-          esp32_controller: "Check device power + wifi. ESPHome dashboard: http://192.168.2.14:6052"
+          esp32_controller: "Check that its smart plug is on (Irrigation Controller, switch.irrigation_controller_tent). To restart the controller: plug off, wait 5 s, plug on. Then check wifi. ESPHome dashboard: http://192.168.2.14:6052"
           flood_board: "Scheduled feeds are skipped while it is offline. Check the Tent Controller plug (switch.controller_tent) + wifi. ESPHome dashboard: http://192.168.2.14:6052"
           # The old hint pointed at a cloud-API service on :8765. That service is
           # GONE (nothing listens on 8765, no unit exists) — the strip runs on the
@@ -89,8 +89,8 @@ tent_control_watchdogs:
     # a real reading before judging (a dead load alerts ~1.5 min after switch-on).
     # The second trigger per load catches one that dies mid-run.
     #
-    # The irrigation controller socket is always on, so it only has the mid-run
-    # style trigger, with a lower threshold: the ESP draws ~0.06 A.
+    # The irrigation controller is not in this list: since 2026-12-28 it has its own
+    # smart plug, which has no power meter. The offline watchdog above covers it.
     # ----------------------------------------------------------------------
     - id: watchdog_irrigation_load_no_current
       alias: "Watchdog — Irrigation Load ON But Drawing No Current"
@@ -141,24 +141,17 @@ tent_control_watchdogs:
           below: 0.05
           for: "00:01:30"
           id: air_pump
-        - trigger: numeric_state
-          entity_id: sensor.irrigation_controller_current_irrigation_tent
-          below: 0.02
-          for: "00:03:00"
-          id: irrigation_controller
       variables:
         names:
           feed_pump: "Feed Pump (irrigation pump)"
           feed_stir_pump: "Feed Stir Pump"
           flush_stir_pump: "Flush Stir Pump"
           air_pump: "Air Pump"
-          irrigation_controller: "Irrigation Controller (ESP32 supply)"
         thresholds:
           feed_pump: 0.05
           feed_stir_pump: 0.05
           flush_stir_pump: 0.05
           air_pump: 0.05
-          irrigation_controller: 0.02
         load: "{{ trigger.id }}"
         name: "{{ names[load] }}"
         threshold: "{{ thresholds[load] }}"

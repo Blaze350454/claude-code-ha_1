@@ -177,10 +177,8 @@ tent_control_safety:
             - action: switch.turn_off
               target:
                 entity_id: switch.air_pump_irrigation_tent
-        # HS300 Plug 3 powered the irrigation ESP32 from 2026-10-31; since 2026-11-28 it
-        # has been off with the ESP still running, so the ESP is plugged in elsewhere.
-        # Switch it on only if the valves really are unreachable, never blindly: what
-        # is plugged in there now is not recorded.
+        # The irrigation ESP32's own smart plug (2026-12-28). If that is what took the
+        # valves offline, give the board its power back: it closes them all as it boots.
         - if:
             - condition: state
               entity_id: switch.irrigation_controller_tent

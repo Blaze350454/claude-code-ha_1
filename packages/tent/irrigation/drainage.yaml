@@ -3,6 +3,8 @@ tent_irrigation_drainage:
     - id: automation.table_drain_pump_control
       alias: Tent Irrigation — Table Drain Pump
       # Never switched off by a stop button: it only takes water OUT of the tent.
+      # Backup on the board itself (grow-tent-one, 2026-12-28): it runs the pump alone when HA has
+      # been gone 60 s, or when nothing has started the pump 90 s after FULL. Longest run 40 min.
       initial_state: true
       description: >
         Turns the drain pump on when the table is full, off when the empty float goes
