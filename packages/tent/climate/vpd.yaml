@@ -49,14 +49,14 @@ tent_climate_vpd:
         - condition: state
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
+        # `variables:` render BEFORE conditions, so `clamped` must cope with no reading.
         - condition: template
-          value_template: >
-            {{ states('sensor.vpd_ideal_rh') not in ['unknown', 'unavailable', 'none', 'None'] }}
+          value_template: "{{ clamped is number }}"
       variables:
         ideal: "{{ states('sensor.vpd_ideal_rh') | float(none) }}"
         rh_min: "{{ states('input_number.tent_humidifier_min_rh') | float(40) }}"
         rh_max: "{{ states('input_number.tent_humidifier_max_rh') | float(75) }}"
-        clamped: "{{ [[ideal, rh_min] | max, rh_max] | min | round(1) }}"
+        clamped: "{{ ([[ideal, rh_min] | max, rh_max] | min | round(1)) if ideal is number else none }}"
       actions:
         - action: input_number.set_value
           target:

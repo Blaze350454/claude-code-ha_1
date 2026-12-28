@@ -77,7 +77,7 @@
                 and has_value('sensor.pressure_post_regulator_irrigation_tent') %}
           {{ states('sensor.pressure_post_regulator_irrigation_tent') | float(0) | round(1) }}
         {% else %}
-          {{ this.state }}
+          {{ this.state if is_number(this.state) else none }}
         {% endif %}
 
 - trigger:
@@ -104,7 +104,7 @@
                 and has_value('sensor.pressure_pre_regulator_irrigation_tent') %}
           {{ states('sensor.pressure_pre_regulator_irrigation_tent') | float(0) | round(1) }}
         {% else %}
-          {{ this.state }}
+          {{ this.state if is_number(this.state) else none }}
         {% endif %}
 
 # --- Reservoir levels: agitation freeze + full-float latch
