@@ -118,7 +118,7 @@ prefix — expect to re-run one after any reflash that adds entities.
     HA does not mark the ESP unavailable during a short cut, so judge a cycle by the
     uptime reset, not availability. Turning it off leaves the valves uncontrollable (the ESP's
     boot closes them all), so nothing may switch it off in automation; flood stop
-    turns it back ON if it finds it off. Before 2026-10-31 the ESP was on no smart
+    turns Plug 3 back ON, since 2026-12-28 only if the valves are unreachable. Before 2026-10-31 the ESP was on no smart
     plug at all; a 2026-08-07 session recommended a power-cycle via Plug 6 that would
     have done nothing.
   - **Corrected 2026-08-07: the table-drain pump is NOT on this strip.**
