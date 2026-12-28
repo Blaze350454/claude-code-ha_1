@@ -106,11 +106,11 @@ prefix — expect to re-run one after any reflash that adds entities.
   (Plug 3) and `irrigation_strip_spare` (Plug 6, load unrecorded)
   (plus the strip master and its LED, which are not sockets).
   (MAC verified 2026-06-16 — an earlier `53db` here was wrong; don't "correct" it back.)
-  - **2026-12-28: the irrigation ESP32 gets its own smart plug,
+  - **2026-12-28: the irrigation ESP32 is on its own smart plug,
     `switch.irrigation_controller_tent`** — a Matter Kasa plug, NOT on this strip, with no
-    power meter. The user moves the ESP onto it from a wall outlet; a power-cycle from HA
-    is proven once the ESP's uptime resets with it (HA does not mark the ESP unavailable
-    during a short cut, so never judge by availability). Turning it off leaves the valves
+    power meter. Power-cycling the ESP from HA works (tested: 45 s off, back in 6 s, all
+    valves closed; judge by the uptime reset, HA does not mark the ESP unavailable during a
+    short cut). After a power cut the plug comes back on by itself. Turning it off leaves the valves
     uncontrollable (the ESP's boot closes them all), so nothing may switch it off in
     automation; flood stop turns it back on if it is off and the valves are unreachable.
     That entity ID meant strip Plug 6 before 2026-10-31 and Plug 3 until 2026-12-28, so
