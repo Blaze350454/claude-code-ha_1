@@ -32,9 +32,12 @@ jobs:
         run: |
           mkdir -p www/timelapse
           cp ci/fake_secrets.yaml secrets.yaml
+      # Version: the YEAR.MONTH the house runs. This tag follows the patch releases, which
+      # the house installs by itself. Raise it by hand right before a monthly update.
+      # --fail-on-warnings: without it HA skips a broken package file and still ends green.
       - name: Home Assistant Core Configuration Check
         run: |
           docker run --rm --entrypoint "" \
             -v "${{ github.workspace }}:/config" \
-            ghcr.io/home-assistant/home-assistant:2026.5.0 \
-            python -m homeassistant --config /config --script check_config
+            ghcr.io/home-assistant/home-assistant:2026.12 \
+            python -m homeassistant --config /config --script check_config --fail-on-warnings

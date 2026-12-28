@@ -25,8 +25,9 @@ After push, check GitHub Actions: https://github.com/Blaze350454/claude-code-ha_
 
 - **YAML Lint** must be green.
 - **Home Assistant Config Check** must be green too. It runs
-  `check_config` against the full config in a HA container (see
-  `.github/workflows/validate.yml`); CI secrets come from `ci/fake_secrets.yaml`
+  `check_config --fail-on-warnings` against the full config in a HA container of
+  the same YEAR.MONTH as the house (see `.github/workflows/validate.yml`; raise it
+  right before a monthly update); CI secrets come from `ci/fake_secrets.yaml`
   and the workspace is mounted at `/config` so `allowlist_external_dirs` paths
   resolve. A red here is a real config error — investigate before deploying.
 
