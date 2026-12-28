@@ -106,6 +106,10 @@ prefix — expect to re-run one after any reflash that adds entities.
   old flush-pump socket), `flush_stir_pump`, `irrigation_strip_spare` (Plug 6)
   (plus the strip master and its LED, which are not sockets).
   (MAC verified 2026-06-16 — an earlier `53db` here was wrong; don't "correct" it back.)
+  - **2026-12-28: the irrigation ESP32 is no longer on Plug 3.** Plug 3 has been off
+    since 2026-11-28 while the ESP has 20 days of uptime, and Plug 6 reads 0.0 A (the ESP
+    draws about 0.06 A). Where it is plugged in now is not recorded, so ask before relying
+    on a power-cycle from HA. The 2026-10-31 entry below is history until that is known.
   - **2026-10-31: the irrigation ESP32 is now on this strip — Plug 3,
     `switch.irrigation_controller_tent`** (entity IDs swapped in the registry: the
     old Plug 6 "Irrigation Controller", which never powered the ESP and whose load is
