@@ -20,6 +20,12 @@ tent_control_sensor_health:
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
       actions:
+        - action: notify.mobile_app_sm_a166w
+          continue_on_error: true
+          data:
+            title: Tent Temp Sensors Disagree
+            message: >-
+              More than {{ states('input_number.tent_temp_divergence_threshold') }}°C apart for 15 min. One may be stuck. Readings are in Home Assistant.
         - action: persistent_notification.create
           data:
             notification_id: tent_temp_divergence
@@ -69,6 +75,12 @@ tent_control_sensor_health:
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
       actions:
+        - action: notify.mobile_app_sm_a166w
+          continue_on_error: true
+          data:
+            title: Tent Humidity Sensors Disagree
+            message: >-
+              More than {{ states('input_number.tent_humidity_divergence_threshold') }}% apart for 15 min. One may be stuck. Readings are in Home Assistant.
         - action: persistent_notification.create
           data:
             notification_id: tent_humidity_divergence

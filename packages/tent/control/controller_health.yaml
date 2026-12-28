@@ -187,6 +187,12 @@ tent_control_controller_health:
           entity_id: binary_sensor.tent_controller_humidity_high
           to: "on"
       actions:
+        - action: notify.mobile_app_sm_a166w
+          continue_on_error: true
+          data:
+            title: Controller Condensation Risk
+            message: >-
+              Tent control box is at {{ states('sensor.grow_tent_climate_controller_humidity') | float(0) | round(0) }}% RH. Water may form on the board. Details are in Home Assistant.
         - action: persistent_notification.create
           data:
             notification_id: tent_controller_humidity
