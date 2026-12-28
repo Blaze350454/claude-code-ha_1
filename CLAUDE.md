@@ -101,30 +101,26 @@ prefix — expect to re-run one after any reflash that adds entities.
   assignment. Corrected 2026-09-14 against the flashed configs.)
 - **HS300 "Tent Irrigation Power Strip"** — `192.168.2.182`, MAC suffix `c074`,
   model **HS300**, 6 sockets. This is the **live irrigation strip**. Its six sockets
-  as of 2026-10-31 (single-pump rebuild): `air_pump`, `feed_pump` (= the ONE
-  irrigation pump, BOKYWOX), `feed_stir_pump`, `irrigation_controller` (Plug 3, the
-  old flush-pump socket), `flush_stir_pump`, `irrigation_strip_spare` (Plug 6)
+  as of 2026-12-28: `air_pump`, `feed_pump` (= the ONE irrigation pump, BOKYWOX),
+  `feed_stir_pump`, `flush_stir_pump`, and two spares, `irrigation_strip_spare_2`
+  (Plug 3) and `irrigation_strip_spare` (Plug 6, load unrecorded)
   (plus the strip master and its LED, which are not sockets).
   (MAC verified 2026-06-16 — an earlier `53db` here was wrong; don't "correct" it back.)
-  - **2026-12-28: the irrigation ESP32 is no longer on Plug 3.** Plug 3 has been off
-    since 2026-11-28 while the ESP has 20 days of uptime, and Plug 6 reads 0.0 A (the ESP
-    draws about 0.06 A). Where it is plugged in now is not recorded, so ask before relying
-    on a power-cycle from HA. The 2026-10-31 entry below is history until that is known.
-  - **2026-10-31: the irrigation ESP32 is now on this strip — Plug 3,
-    `switch.irrigation_controller_tent`** (entity IDs swapped in the registry: the
-    old Plug 6 "Irrigation Controller", which never powered the ESP and whose load is
-    unrecorded, is now `switch.irrigation_strip_spare_tent`). So the ESP **can** be
-    power-cycled from HA (verified 2026-10-31: Plug 3 on → uptime 3.9 s within 7 s).
-    HA does not mark the ESP unavailable during a short cut, so judge a cycle by the
-    uptime reset, not availability. Turning it off leaves the valves uncontrollable (the ESP's
-    boot closes them all), so nothing may switch it off in automation; flood stop
-    turns Plug 3 back ON, since 2026-12-28 only if the valves are unreachable. Before 2026-10-31 the ESP was on no smart
-    plug at all; a 2026-08-07 session recommended a power-cycle via Plug 6 that would
-    have done nothing.
+  - **2026-12-28: the irrigation ESP32 gets its own smart plug,
+    `switch.irrigation_controller_tent`** — a Matter Kasa plug, NOT on this strip, with no
+    power meter. The user moves the ESP onto it from a wall outlet; a power-cycle from HA
+    is proven once the ESP's uptime resets with it (HA does not mark the ESP unavailable
+    during a short cut, so never judge by availability). Turning it off leaves the valves
+    uncontrollable (the ESP's boot closes them all), so nothing may switch it off in
+    automation; flood stop turns it back on if it is off and the valves are unreachable.
+    That entity ID meant strip Plug 6 before 2026-10-31 and Plug 3 until 2026-12-28, so
+    don't read older notes or history under that name as this plug.
   - **Corrected 2026-08-07: the table-drain pump is NOT on this strip.**
     `switch.table_drain_pump_irrigation_tent` is an **ESPHome** switch on
     **grow-tent-one** (esp32-c3-devkitm-1), as are `binary_sensor.table_drain_empty`
     / `_full`. This entry used to list it among the strip's loads; it never was one.
+    Since 2026-12-28 that board also runs the pump by itself when HA is down or does not
+    react (`interval:` block in its YAML; test it with `D:\Claude\Knowledge\grow\drain-test\`).
   - **Corrected 2026-08-05:** this entry previously described `.182`/`c074` as an
     *unplugged KP303 spare*. That was wrong — it is the live HS300, and **no KP303
     exists in the device registry at all**. Verified against

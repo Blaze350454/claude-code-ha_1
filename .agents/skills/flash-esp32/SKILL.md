@@ -14,10 +14,9 @@ memory `project-homelab-topology`, `project-esphome-deploy`,
 `reference-esphome-windows-bench` — read those if anything here looks stale.
 
 ## The one thing that trips people up
-**The ESPHome-dashboard MCP `esphome_compile` / `esphome_validate` tools return HTTP 405
-(known-broken on this dashboard).** So you can WRITE configs via MCP but you CANNOT
-compile/flash through it. Flashing happens from the Windows PC (or the LXC). Don't waste
-a turn retrying the MCP compile.
+**The ESPHome-dashboard MCP cannot flash.** `esphome_validate` works again (used
+2026-12-28), but it never compiles lambdas. Compile and flash from the LXC (Step 2 alt, the
+quickest since 2026-12-28) or from the Windows PC (Step 2).
 
 ## Step 1 — write the config (keep BOTH copies in sync)
 There are two config copies and they drift; update both when you change one:
@@ -69,11 +68,18 @@ uvx esphome@2026.6.5 run <name>.yaml --device <device-ip> --no-logs 2>&1 | Selec
   is already correct for grow-* devices — reuse it, don't regenerate keys.
 - **PowerShell, not git-bash** (MSYS breaks the esp-idf toolchain).
 
-### Step 2 alt — flash from the LXC (when the Windows copy/secrets aren't handy)
-Per `update-homelab`: paramiko `root`/`PROXMOX_PASSWORD` to the Proxmox host, then
-`pct exec 100 -- bash -c 'cd /root/config && /opt/esphome/.venv/bin/esphome run <name>.yaml
---device <STATIC-IP> --no-logs'`. Config lives in LXC `/root/config`. The Proxmox host has
-no SSH key (password auth only); VM 101 `brakka@192.168.2.151` uses key auth.
+### Step 2 alt — flash from the LXC (quickest, proven 2026-12-28 on tent-one and tent-two)
+Key login works directly, no password and no Proxmox needed: `ssh root@192.168.2.14`. Same
+ESPHome version as the dashboard, 75 s for a full C3 build, 10 s to upload:
+
+```bash
+# edit + commit + push in D:\Claude\Projects\esphome-config first, then:
+ssh root@192.168.2.14 'cd /root/config && git pull --rebase &&
+  /opt/esphome/.venv/bin/esphome compile <name>.yaml 2>&1 | tail -3 &&
+  /opt/esphome/.venv/bin/esphome upload <name>.yaml --device <STATIC-IP> 2>&1 | tail -3'
+```
+
+Then copy the YAML over `C:\esphome-test\<name>.yaml` so the Windows copy does not go stale.
 
 **⚠ `<name>.local` does NOT resolve** from the LXC 100 or VM 101 shells (no `nss-mdns`) —
 you get "Name or service not known" on perfectly healthy devices. Use the static IP from
@@ -114,6 +120,11 @@ ssh brakka@192.168.2.151 'python3 /tmp/ha_repoint_esphome.py <entry_id> <new-ip>
 means "entry matched and its data was updated". Entities return within ~10 s.
 
 ## Step 3 — verify (HA is the fastest check)
+- **Reconnect HA right away**: `POST /api/config/config_entries/entry/<entry_id>/reload` (needs a
+  few seconds after the reboot). Otherwise HA can lag 4+ minutes, and at 5 minutes the
+  "critical device offline" alert goes to the user's phone for tent-one and the irrigation board.
+- The device's `sw_version` in HA's device registry shows version and compile time: that proves the
+  new build is the one running.
 - `ha_get_entity_state` on the device's sensors: `..._wifi_signal`/`uptime` back = it
   rebooted onto new firmware; new entities reporting values = success. `unknown` right after
   boot can be normal for a cycle (SCD41 CO2 needs ~30-60s warmup); recheck once.
