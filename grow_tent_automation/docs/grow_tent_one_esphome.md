@@ -1,8 +1,9 @@
 # grow-tent-one — ESPHome Device
 
-**Board:** ESP32-C3-DevKitM-1
+**Board:** Espressif ESP32-C3-DevKitC-02 (the YAML's build target is `esp32-c3-devkitm-1`: same chip and GPIO numbers, different header order)
 **ESPHome dashboard:** `http://192.168.2.14:6052/`
 **Device name:** `grow-tent-one`
+**Runs:** the two table floats, the table drain pump, and the humidifier fan
 
 ---
 
@@ -43,6 +44,9 @@ binary_sensor:
     name: "Table Drain Empty"
     id: table_drain_empty_irrigation_tent
     device_class: moisture
+    filters:
+      - delayed_on: 5s
+      - delayed_off: 5s
 
   - platform: gpio
     pin:
@@ -52,6 +56,9 @@ binary_sensor:
     name: "Table Drain Full"
     id: table_drain_full_irrigation_tent
     device_class: moisture
+    filters:
+      - delayed_on: 5s
+      - delayed_off: 5s
 ```
 
 ### Behavior
@@ -73,4 +80,21 @@ binary_sensor:
 1. Flash via ESPHome dashboard
 2. Check logs: GPIO6/7 should read HIGH (no liquid) at startup
 3. Hold sensor against water container — HA entity flips to `on`
-4. Remove — returns to `off` after 50ms debounce
+4. Remove — returns to `off` after 5 s
+
+---
+
+## Table Drain Pump
+
+`switch.table_drain_pump_irrigation_tent` on GPIO10. Home Assistant runs the pump. Since 2026-12-28 the board also
+does it by itself when Home Assistant can't (`interval:` block in `grow-tent-one.yaml`, times under `substitutions:`).
+
+| Rule | What the board does |
+|------|---------------------|
+| Start | FULL is wet and Home Assistant has been gone 60 s, or it is connected but nothing has started the pump 90 s after FULL. A pump that was switched off on purpose stays off while Home Assistant is connected. |
+| Stop | EMPTY is dry, for a run the board started or once Home Assistant is gone. If EMPTY never read wet: 3 min after FULL clears. |
+| Limit | Any run, also one started by hand, ends after 40 min. If the table is still FULL then, the board waits 60 min before it tries again. |
+| Restart | Without Home Assistant the board restarts every 15 min, but never while the pump runs or rests. |
+
+- An open `esphome logs` window counts as Home Assistant, unless it was started with `--no-states`.
+- After any change to that block, run the simulated-board test in `D:\Claude\Knowledge\grow\drain-test\` (README there) before flashing.

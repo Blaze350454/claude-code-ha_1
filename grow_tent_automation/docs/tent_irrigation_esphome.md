@@ -140,8 +140,11 @@ Device: `tent-irrigation-controller`
 > - **Local copy (version-controlled):** `D:\Claude\Projects\esphome-config\tent-irrigation-controller.yaml`
 > - **Live dashboard (builds/flashes):** `http://192.168.2.14:6052` -> `tent-irrigation-controller.yaml`
 >
-> Secrets (`tent_irrigation_api_key`, `tent_irrigation_ota_password`, `wifi_*`,
-> `tent_irrigation_ap_password`) live in the dashboard `secrets.yaml`, not here.
+> Secrets (`tent_irrigation_api_key`, `wifi_*`, `tent_irrigation_ap_password`) live in the
+> dashboard `secrets.yaml`, not here. OTA uses the API key; there is no OTA password since 2026-09-20.
+>
+> **Power (2026-12-28):** the board is on its own smart plug, `switch.irrigation_controller_tent`. Keep it on:
+> with it off no valve can open. To restart the board, switch it off for 45 s and on again; it comes back with all valves closed.
 >
 > **On-device failsafes (added 2026-06-19), independent of Home Assistant:**
 > - Per-valve max-on watchdog - force-closes any valve open past `valve_max_on_time` (40 min).
