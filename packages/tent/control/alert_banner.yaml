@@ -39,7 +39,7 @@
 # Camera checks are deliberately ungated — the Blink cams are battery + cloud
 # and stay alive through a tent power cut, so a dead camera is still real news.
 # tent_1's battery FLAG is skipped (rechargeable cells read low forever); a
-# 12h no-report liveness check covers all three instead. Full reasoning sits
+# liveness check (no report, or no new picture) covers all three instead. Full reasoning sits
 # with the check itself in the errors block.
 #
 # To add/remove what counts as an error, edit the detection block below — it is
@@ -204,10 +204,13 @@ tent_control_alert_banner:
             {# Cameras: battery flag (skipping rechargeable cams) + a liveness
                check. See the errors block below for the full reasoning. #}
             {% set batt_skip = ['tent_1'] %}
+            {% set tl_h = {'Every 15 min':0.25,'Every 30 min':0.5,'Every 1 hour':1,'Every 2 hours':2,'Every 3 hours':3,'Every 6 hours':6,'Every 12 hours':12,'Every 24 hours':24}.get(states('input_select.tent_timelapse'), 0) %}
             {% for c in ['tent_1','tent_2','tent_overhead'] %}
               {% if c not in batt_skip and is_state('binary_sensor.battery_camera_' ~ c,'on') %}{% set ns.e = ns.e + [1] %}{% endif %}
               {% set st = states['sensor.wi_fi_signal_strength_camera_' ~ c] %}
-              {% if st is not none and (st.state in ['unavailable','unknown'] or (now() - st.last_reported).total_seconds() > 43200) %}{% set ns.e = ns.e + [1] %}{% endif %}
+              {% set pic = (state_attr('camera.' ~ c,'thumbnail') | string | regex_findall('ts=([0-9]+)') | first | default(0)) | int(0) %}
+              {% set pic_h = (now().timestamp() - pic) / 3600 if pic > 0 and tl_h > 0 else 0 %}
+              {% if st is not none and (st.state in ['unavailable','unknown'] or (now() - st.last_reported).total_seconds() > 43200) %}{% set ns.e = ns.e + [1] %}{% elif pic_h > [12, tl_h * 9] | max %}{% set ns.e = ns.e + [1] %}{% endif %}
             {% endfor %}
             {{ ns.e | length }}
           attributes:
@@ -264,12 +267,21 @@ tent_control_alert_banner:
                  reliable signal than the flag ever was, and it works regardless
                  of cell chemistry. 12h is deliberately generous — the timelapse
                  wakes each camera roughly every 90 min, so 12h of silence is
-                 real. Put tent_1 back on lithiums -> drop it from batt_skip. #}
+                 real. Put tent_1 back on lithiums -> drop it from batt_skip.
+                 2026-12-27: "has not reported" alone is NOT enough. HA re-reads
+                 Blink's cached cloud data for a dead camera, so last_reported
+                 stays fresh: tent_2 was dead 49 days and overhead 35 with no
+                 error. So also check the AGE OF THE LAST PICTURE (`ts=` in the
+                 thumbnail URL) while the timelapse is on: 12h, or three missed
+                 turns of the 3-camera rotation if that is longer. #}
               {% set batt_skip = ['tent_1'] %}
+              {% set tl_h = {'Every 15 min':0.25,'Every 30 min':0.5,'Every 1 hour':1,'Every 2 hours':2,'Every 3 hours':3,'Every 6 hours':6,'Every 12 hours':12,'Every 24 hours':24}.get(states('input_select.tent_timelapse'), 0) %}
               {% for c in ['tent_1','tent_2','tent_overhead'] %}
                 {% if c not in batt_skip and is_state('binary_sensor.battery_camera_' ~ c,'on') %}{% set ns.e = ns.e + [{'key':'cam_batt_' ~ c,'msg':'Camera ' ~ c ~ ' battery low'}] %}{% endif %}
                 {% set st = states['sensor.wi_fi_signal_strength_camera_' ~ c] %}
-                {% if st is not none and (st.state in ['unavailable','unknown'] or (now() - st.last_reported).total_seconds() > 43200) %}{% set ns.e = ns.e + [{'key':'cam_dead_' ~ c,'msg':'Camera ' ~ c ~ ' has not reported in ' ~ (((now() - st.last_reported).total_seconds() / 3600) | round(1)) ~ 'h — battery may be flat or the camera is offline'}] %}{% endif %}
+                {% set pic = (state_attr('camera.' ~ c,'thumbnail') | string | regex_findall('ts=([0-9]+)') | first | default(0)) | int(0) %}
+                {% set pic_h = (now().timestamp() - pic) / 3600 if pic > 0 and tl_h > 0 else 0 %}
+                {% if st is not none and (st.state in ['unavailable','unknown'] or (now() - st.last_reported).total_seconds() > 43200) %}{% set ns.e = ns.e + [{'key':'cam_dead_' ~ c,'msg':'Camera ' ~ c ~ ' has not reported in ' ~ (((now() - st.last_reported).total_seconds() / 3600) | round(1)) ~ 'h — battery may be flat or the camera is offline'}] %}{% elif pic_h > [12, tl_h * 9] | max %}{% set ns.e = ns.e + [{'key':'cam_dead_' ~ c,'msg':'Camera ' ~ c ~ ' has not taken a new picture in ' ~ (((pic_h / 24) | round(1) ~ ' days') if pic_h >= 48 else ((pic_h | round(1)) ~ 'h')) ~ ' — battery may be flat or the camera is offline'}] %}{% endif %}
               {% endfor %}
               {{ ns.e }}
 
