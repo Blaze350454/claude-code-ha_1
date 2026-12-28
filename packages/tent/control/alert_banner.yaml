@@ -22,7 +22,7 @@
 # "disagree" — none of which were real faults; they were all one fact wearing
 # many hats. The list is now two tiers:
 #
-#   TIER 1 (reachability) — four device groups, tracked in
+#   TIER 1 (reachability) — five device groups, tracked in
 #   sensor.tent_offline_systems. Each must be dead for OFFLINE_GRACE_S before it
 #   counts, so a reboot / OTA flash / HA restart does not flash the banner.
 #     * >= 2 groups down  -> ONE error, key `tent_offline`, naming them all.
@@ -59,13 +59,12 @@ tent_control_alert_banner:
       name: "Tent Alert Snooze Until"
       has_date: true
       has_time: true
-      initial: "2000-01-01 00:00:00"
+      # No `initial:` on these three (2026-12-28): it wiped a running snooze on every restart.
 
   input_text:
     tent_alert_snoozed_keys:
       name: "Tent Alert Snoozed Keys"
       max: 255
-      initial: ""
 
   input_select:
     tent_alert_snooze_duration:
@@ -79,7 +78,6 @@ tent_control_alert_banner:
         - "4 hours"
         - "8 hours"
         - "24 hours"
-      initial: "1 hour"
 
   template:
     - sensor:
@@ -113,6 +111,8 @@ tent_control_alert_banner:
             {% set groups = [
                  ('irrig_offline',   ['binary_sensor.feed_empty_irrigation_tent'],
                   ['unavailable','unknown']),
+                 ('flood_offline',   ['binary_sensor.table_drain_full'],
+                  ['unavailable','unknown']),
                  ('climate_offline', ['sensor.grow_tent_climate_canopy_temperature'],
                   ['unavailable','unknown']),
                  ('power_strip',     ['binary_sensor.tp_link_power_strip_c074_cloud_connection'],
@@ -139,6 +139,9 @@ tent_control_alert_banner:
               {% set groups = [
                    ('irrig_offline',   'Irrigation controller (ESP32)',
                     ['binary_sensor.feed_empty_irrigation_tent'],
+                    ['unavailable','unknown']),
+                   ('flood_offline',   'Flood sensor board (grow-tent-one)',
+                    ['binary_sensor.table_drain_full'],
                     ['unavailable','unknown']),
                    ('climate_offline', 'Climate sensor board (grow-tent-climate)',
                     ['sensor.grow_tent_climate_canopy_temperature'],
@@ -235,6 +238,7 @@ tent_control_alert_banner:
                 {% set o = off[0] %}
                 {% set detail = {
                      'irrig_offline':   'Irrigation controller (ESP32) offline — float/valve/sensor data lost',
+                     'flood_offline':   'Flood sensor board (grow-tent-one) offline — no flood protection, scheduled feeds are skipped',
                      'climate_offline': 'Climate sensor board (grow-tent-climate) offline — tent temp/RH data lost',
                      'power_strip':     'Feed/flush power strip (HS300 c074) offline',
                      'lights_offline':  'Grow light offline'

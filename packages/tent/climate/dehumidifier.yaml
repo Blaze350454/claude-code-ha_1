@@ -1,46 +1,66 @@
 tent_climate_dehumidifier:
   automation:
+    # Re-checked every 5 min and on the switch to Dehumidify, not only on the crossing
+    # (2026-12-28, same reason as humidifier.yaml).
     - id: dehumidifier_on
       alias: "Dehumidifier - Turn On"
-      trigger:
-        - platform: template
+      triggers:
+        - trigger: template
           value_template: >
             {{ states('sensor.tent_average_humidity') | float(0) >
                (states('input_number.tent_humidifier_target_rh') | float(65) +
                 states('input_number.tent_humidifier_hysteresis') | float(5)) }}
-      condition:
+        - trigger: state
+          entity_id: input_select.tent_humidity_mode
+          to: "Dehumidify"
+        - trigger: time_pattern
+          minutes: "/5"
+      conditions:
         - condition: state
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
         - condition: state
           entity_id: input_select.tent_humidity_mode
           state: "Dehumidify"
-    # Sensor must be reporting a real value — see humidifier.yaml for why the
-    # old `condition: not` with a list of state checks was always-true.
+        - condition: state
+          entity_id: humidifier.dehumidifier_tent
+          state: "off"
+    # An unavailable sensor reads 0 here, which is never "too humid".
         - condition: template
           value_template: >
-            {{ states('sensor.tent_average_humidity') not in ['unavailable', 'unknown'] }}
-      action:
-        - service: humidifier.turn_on
+            {{ states('sensor.tent_average_humidity') | float(0) >
+               (states('input_number.tent_humidifier_target_rh') | float(65) +
+                states('input_number.tent_humidifier_hysteresis') | float(5)) }}
+      actions:
+        - action: humidifier.turn_on
           target:
             entity_id: humidifier.dehumidifier_tent
+      mode: single
 
-# Turn OFF dehumidifier + AC when RH drops to target
+# Turn OFF dehumidifier when RH drops to target. On purpose it keeps running when the
+# sensor drops out or the master toggle goes off: too dry for a while beats bud rot.
     - id: dehumidifier_off
       alias: "Dehumidifier - Turn Off"
-      trigger:
-        - platform: template
+      triggers:
+        - trigger: template
           value_template: >
-            {{ states('sensor.tent_average_humidity') | float(0) <=
+            {{ states('sensor.tent_average_humidity') | float(999) <=
                states('input_number.tent_humidifier_target_rh') | float(65) }}
-      condition:
+        - trigger: time_pattern
+          minutes: "/5"
+      conditions:
         - condition: state
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
         - condition: state
           entity_id: humidifier.dehumidifier_tent
           state: "on"
-      action:
-        - service: humidifier.turn_off
+        - condition: template
+          value_template: >
+            {{ states('sensor.tent_average_humidity') | float(999) <=
+               states('input_number.tent_humidifier_target_rh') | float(65) }}
+      actions:
+        - action: humidifier.turn_off
           target:
             entity_id: humidifier.dehumidifier_tent
+      mode: single

@@ -8,9 +8,10 @@ tent_irrigation_feed_stage:
         input_number.feeds_per_day_2), which the feed cycle and schedule already
         read. Fires when the stage changes and when any per-stage baseline is
         edited (idempotent — it always re-applies the currently selected stage).
-        On an actual stage change it also rebuilds today's schedule so the new
-        feeds-per-day takes effect immediately (a baseline edit does not, since
-        feed_duration is read live and feeds-per-day only matters at setup).
+        On an actual stage change it also rebuilds the feed and flush times so the
+        new values take effect immediately. It must not run Daily Setup for that:
+        Daily Setup counts a day toward the next flush and switches the stir cycle
+        on (it did until 2026-12-28).
       triggers:
         - trigger: state
           entity_id: input_select.feed_stage
@@ -57,7 +58,6 @@ tent_irrigation_feed_stage:
               entity_id: input_boolean.tent_irrigation_enabled
               state: "on"
           then:
-            - action: automation.trigger
-              target:
-                entity_id: automation.tent_irrigation_daily_setup_at_lights_on
+            - action: script.tent_irrigation_rebuild_feed_schedule
+            - action: script.tent_irrigation_set_next_flush
       mode: single

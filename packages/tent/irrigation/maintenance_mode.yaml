@@ -5,10 +5,10 @@ tent_irrigation_maintenance_mode:
   # For draining a reservoir, priming, or testing hardware by hand. While ON,
   # the interlocks and schedulers that would fight a manual command are paused:
   #
-  #   PAUSED   dry blocks (feed/flush/table-drain), reservoir auto-fill,
-  #            idle-flow watchdog, feed trigger, lights-off cleanup, and every
-  #            air/stir scheduler (alternation, maintenance cycle, night pulses,
-  #            pre-feed air/stir).
+  #   PAUSED   dry blocks (feed/flush/table-drain), reservoir fill timeouts,
+  #            idle-flow watchdog, feed trigger, lights-off cleanup, missed-feed
+  #            check, and every air/stir scheduler (alternation, maintenance
+  #            cycle, night pulses, pre-feed air/stir).
   #   ARMED    run-time watchdog (stir/air 65 min, pump 16 min, drain
   #            valve 10 min, fill valves 7 min), reservoir-FULL fill blocks,
   #            table drain pump, flood stop, startup + reconnect recovery,
@@ -17,11 +17,12 @@ tent_irrigation_maintenance_mode:
   # Not to be confused with automation.tent_irrigation_maintenance_cycle — that
   # is the scheduled baseline stir, and it is one of the things paused here.
   #
-  # Entering aborts any running feed/burst and stops air/stir for a clean slate.
-  # Leaving turns every pump off and closes every valve (table drain pump
-  # excepted), THEN re-arms — a pump left running on a dry tank would otherwise
-  # never be caught, since the dry blocks only fire on a state change. Re-arming
-  # honours the kill toggles: nothing a held STOP switch disabled is turned back on.
+  # Entering AND leaving stop everything first (script.tent_irrigation_stop_everything:
+  # every feed, flush, test and burst cancelled, every pump off, every valve closed,
+  # table drain pump excepted). Leaving then re-arms — a pump left running on a dry
+  # tank would otherwise never be caught, since the dry blocks only fire on a state
+  # change. The protective automations are re-armed always; the schedulers only if no
+  # held STOP switch wants them off.
   #
   # Auto-releases after 2 h, and on any HA restart.
 
@@ -33,6 +34,7 @@ tent_irrigation_maintenance_mode:
   automation:
     - id: tent_irrigation_maintenance_mode_enter
       alias: Tent Irrigation — Maintenance Mode Enter
+      initial_state: true
       description: >
         Pauses the interlocks and schedulers that block manual pump/valve control.
         Also re-asserts the pause if a kill toggle is released while maintenance
@@ -48,7 +50,6 @@ tent_irrigation_maintenance_mode:
             - input_boolean.irrigation_tent_kill
             - input_boolean.irrigation_tent_kill_water
             - input_boolean.irrigation_tent_kill_aeration
-            - input_boolean.tent_irrigation_kill_automations
           from: 'on'
           to: 'off'
           id: kill_released
@@ -57,12 +58,24 @@ tent_irrigation_maintenance_mode:
           entity_id: input_boolean.irrigation_tent_maintenance_mode
           state: 'on'
       actions:
-        # Let the kill toggle's own release automation finish first.
+        # Let the kill toggle's own release automation finish first. They queue, so
+        # a quick press-and-release can take a few seconds.
         - if:
             - condition: trigger
               id: kill_released
           then:
             - delay: '00:00:02'
+            - wait_template: >-
+                {{ ['automation.toggle_irrigation_tent_all_off',
+                    'automation.toggle_irrigation_tent_stop_water',
+                    'automation.toggle_irrigation_tent_stop_air_stir']
+                   | map('state_attr', 'current') | map('int', 0) | sum == 0 }}
+              timeout: '00:00:30'
+              continue_on_timeout: true
+            # Maintenance may have been switched off while waiting.
+            - condition: state
+              entity_id: input_boolean.irrigation_tent_maintenance_mode
+              state: 'on'
         - action: automation.turn_off
           target:
             entity_id:
@@ -80,22 +93,13 @@ tent_irrigation_maintenance_mode:
               - automation.tent_irrigation_night_pulses_flower
               - automation.tent_irrigation_pre_feed_air_stir_start
               - automation.tent_irrigation_pre_feed_air_stir_stop
-              - automation.tent_irrigation_re_enable_maintenance_on_enable
           data:
             stop_actions: true
         - if:
             - condition: trigger
               id: enter
           then:
-            - action: script.turn_off
-              target:
-                entity_id:
-                  - script.tent_irrigation_advance_to_next_feed
-                  - script.run_feed_cycle
-                  - script.run_night_pulse
-                  - script.tent_air_burst
-                  - script.tent_stir_burst
-            - action: script.stop_alternating
+            - action: script.tent_irrigation_stop_everything
             - action: input_text.set_value
               target:
                 entity_id: input_text.tent_irrigation_status
@@ -112,6 +116,7 @@ tent_irrigation_maintenance_mode:
 
     - id: tent_irrigation_maintenance_mode_exit
       alias: Tent Irrigation — Maintenance Mode Exit
+      initial_state: true
       description: >
         Stops everything that was run by hand, then re-arms what Enter paused —
         skipping anything a held kill toggle has disabled.
@@ -121,43 +126,30 @@ tent_irrigation_maintenance_mode:
           from: 'on'
           to: 'off'
       actions:
-        - action: script.stop_alternating
-        - action: switch.turn_off
-          target:
-            entity_id:
-              - switch.feed_pump_irrigation_tent
-              - switch.air_pump_irrigation_tent
-              - switch.feed_stir_pump_irrigation_tent
-              - switch.flush_stir_pump_irrigation_tent
-        - action: valve.close_valve
-          target:
-            entity_id:
-              - valve.feed_valve_irrigation_tent
-              - valve.flush_valve_irrigation_tent
-              - valve.feed_fill_valve_irrigation_tent
-              - valve.flush_fill_valve_irrigation_tent
-              - valve.flush_drain_valve_irrigation_tent
-              - valve.feed_return_valve_irrigation_tent
+        - action: script.tent_irrigation_stop_everything
+        # Switched straight back on? Then leave the pause in place.
+        - condition: state
+          entity_id: input_boolean.irrigation_tent_maintenance_mode
+          state: 'off'
+        # Protective ones first and always, even with STOP ALL held.
         - action: automation.turn_on
           target:
-            entity_id: automation.tent_irrigation_idle_flow_watchdog
+            entity_id:
+              - automation.tent_irrigation_idle_flow_watchdog
+              - automation.tent_irrigation_block_feed_when_reservoir_dry
+              - automation.tent_irrigation_block_flush_when_reservoir_dry
+              - automation.tent_irrigation_block_table_drain_pump_when_dry
+              - automation.fill_feed_reservoir
+              - automation.fill_flush_reservoir
+              - automation.tent_irrigation_pre_feed_air_stir_stop
         - if:
             - condition: state
               entity_id: input_boolean.irrigation_tent_kill
               state: 'off'
-            - condition: state
-              entity_id: input_boolean.tent_irrigation_kill_automations
-              state: 'off'
           then:
             - action: automation.turn_on
               target:
-                entity_id:
-                  - automation.fill_feed_reservoir
-                  - automation.fill_flush_reservoir
-                  - automation.tent_irrigation_block_feed_when_reservoir_dry
-                  - automation.tent_irrigation_block_flush_when_reservoir_dry
-                  - automation.tent_irrigation_block_table_drain_pump_when_dry
-                  - automation.tent_irrigation_lights_off_cleanup
+                entity_id: automation.tent_irrigation_lights_off_cleanup
             - if:
                 - condition: state
                   entity_id: input_boolean.irrigation_tent_kill_water
@@ -179,8 +171,9 @@ tent_irrigation_maintenance_mode:
                       - automation.tent_irrigation_night_pulses_veg
                       - automation.tent_irrigation_night_pulses_flower
                       - automation.tent_irrigation_pre_feed_air_stir_start
-                      - automation.tent_irrigation_pre_feed_air_stir_stop
-                      - automation.tent_irrigation_re_enable_maintenance_on_enable
+        - action: script.tent_irrigation_resume_schedule
+          data:
+            reason: maintenance mode was on
         - action: input_text.set_value
           target:
             entity_id: input_text.tent_irrigation_status
@@ -189,11 +182,19 @@ tent_irrigation_maintenance_mode:
         - action: notify.mobile_app_sm_a166w
           data:
             title: Irrigation Maintenance Mode OFF
-            message: All pumps off, valves closed, interlocks and schedules re-armed.
-      mode: single
+            message: >-
+              All pumps off, valves closed, protections re-armed.
+              {% set held = [('STOP ALL', 'irrigation_tent_kill'), ('STOP WATER', 'irrigation_tent_kill_water'),
+                             ('STOP AIR/STIR', 'irrigation_tent_kill_aeration')] %}
+              {% set ns = namespace(on=[]) %}
+              {% for name, key in held if is_state('input_boolean.' ~ key, 'on') %}{% set ns.on = ns.on + [name] %}{% endfor %}
+              {{ 'Still held: ' ~ ns.on | join(', ') ~ '.' if ns.on else 'Schedules running again.' }}
+      # queued: a second exit must not be dropped while the first is still stopping things.
+      mode: queued
 
     - id: tent_irrigation_maintenance_mode_auto_off
       alias: Tent Irrigation — Maintenance Mode Auto-Off
+      initial_state: true
       description: >
         Releases maintenance mode after 2 h so it can't be forgotten, and on HA
         start (a restart loses the 2 h timer, and Startup Recovery has already

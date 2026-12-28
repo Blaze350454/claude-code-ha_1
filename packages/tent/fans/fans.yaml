@@ -1,4 +1,18 @@
 tent_fans:
+  template:
+    - binary_sensor:
+        # The ONE test for "climate gear is running, so move the air". The boost below
+        # and both 15-min fan schedules (control/day_night.yaml) read it, so they
+        # always agree (2026-12-28).
+        - name: "Tent Climate Equipment Running"
+          unique_id: tent_climate_equipment_running
+          device_class: running
+          icon: mdi:air-conditioner
+          state: >
+            {{ states('climate.air_conditioner_tent') not in ['off', 'unavailable', 'unknown']
+               or is_state('switch.tent_humidifier', 'on')
+               or is_state('humidifier.dehumidifier_tent', 'on') }}
+
   automation:
     - id: fans_climate_active_boost
       alias: "Fans — Boost Circulation During Climate Activity"
@@ -7,10 +21,10 @@ tent_fans:
         to help distribute conditioned air evenly through the tent.
       triggers:
         - trigger: state
-          entity_id:
-            - climate.air_conditioner_tent
-            - switch.tent_humidifier
-            - humidifier.dehumidifier_tent
+          entity_id: binary_sensor.tent_climate_equipment_running
+          to:
+            - "on"
+            - "off"
       conditions:
         - condition: state
           entity_id: input_boolean.grow_tent_automation_enabled
@@ -18,17 +32,9 @@ tent_fans:
       actions:
         - choose:
             - conditions:
-                - condition: or
-                  conditions:
-                    - condition: template
-                      value_template: >
-                        {{ states('climate.air_conditioner_tent') not in ['off', 'unavailable', 'unknown'] }}
-                    - condition: state
-                      entity_id: switch.tent_humidifier
-                      state: "on"
-                    - condition: state
-                      entity_id: humidifier.dehumidifier_tent
-                      state: "on"
+                - condition: state
+                  entity_id: binary_sensor.tent_climate_equipment_running
+                  state: "on"
               sequence:
                 - action: fan.turn_on
                   target:

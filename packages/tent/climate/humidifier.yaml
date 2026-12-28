@@ -1,27 +1,43 @@
 tent_climate_humidifier:
+  # Reworked 2026-12-28 (tent audit):
+  #   - ON and OFF are re-checked every 5 min. A template trigger only fires on the
+  #     CROSSING, so switching to Humidify with the tent already dry did nothing.
+  #   - OFF also covers a lost or frozen humidity sensor and the master toggle going
+  #     off. Before, all three left the fogger running for good.
+  #   - Trips that need a person (overheat, frozen sensor, 12 h nonstop) set Humidity
+  #     Mode to Off, so the 5-min check cannot switch the fogger straight back on.
   automation:
     - id: humidifier_on
       alias: "Tent Humidifier - Turn On"
-      trigger:
-        - platform: template
+      triggers:
+        - trigger: template
           value_template: >
-            {{ states('sensor.tent_average_humidity') | float(0) <
-               (states('input_number.tent_humidifier_target_rh') | float(65) -
-                states('input_number.tent_humidifier_hysteresis') | float(5)) }}
-      condition:
+            {% set rh = states('sensor.tent_average_humidity') | float(none) %}
+            {{ rh is not none
+               and rh < states('input_number.tent_humidifier_target_rh') | float(65)
+                        - states('input_number.tent_humidifier_hysteresis') | float(5) }}
+        - trigger: state
+          entity_id: input_select.tent_humidity_mode
+          to: "Humidify"
+        - trigger: time_pattern
+          minutes: "/5"
+      conditions:
         - condition: state
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
         - condition: state
           entity_id: input_select.tent_humidity_mode
           state: "Humidify"
-    # Sensor must be reporting a real value. Previously this used
-    # `condition: not` with a list of two state checks, which HA evaluates as
-    # NOT(unavailable AND unknown) — always true. Bug: humidifier would fire
-    # on an `unavailable` sensor because `float(0) < target` is true.
+        - condition: state
+          entity_id: switch.tent_humidifier
+          state: "off"
+    # float(none): an unavailable sensor is "unknown", never 0% RH.
         - condition: template
           value_template: >
-            {{ states('sensor.tent_average_humidity') not in ['unavailable', 'unknown'] }}
+            {% set rh = states('sensor.tent_average_humidity') | float(none) %}
+            {{ rh is not none
+               and rh < states('input_number.tent_humidifier_target_rh') | float(65)
+                        - states('input_number.tent_humidifier_hysteresis') | float(5) }}
     # Safety: block humidifier during flower nights (bud rot prevention)
         - condition: template
           value_template: >
@@ -30,61 +46,195 @@ tent_climate_humidifier:
             {% set lights_off = is_state('binary_sensor.tent_lights_on', 'off') %}
             {% set block_on = is_state('input_boolean.tent_flower_night_humidifier_block', 'on') %}
             {{ not (is_flower and lights_off and block_on) }}
-      action:
-        - service: switch.turn_on
+      actions:
+        - action: switch.turn_on
           target:
             entity_id: switch.tent_humidifier
-        - service: fan.turn_on
+        - action: fan.turn_on
           target:
             entity_id: fan.tent_humidifier_fan_pwm
           data:
             percentage: 80
+      mode: single
 
 # Turn OFF fogger when RH reaches target, fan runs 1 min extra to push remaining mist
     - id: humidifier_off
       alias: "Tent Humidifier - Turn Off"
-      trigger:
-        - platform: template
+      triggers:
+        - trigger: template
           value_template: >
             {{ states('sensor.tent_average_humidity') | float(0) >=
                states('input_number.tent_humidifier_target_rh') | float(65) }}
-      condition:
-        - condition: state
+        - trigger: time_pattern
+          minutes: "/5"
+        - trigger: state
+          entity_id: sensor.tent_average_humidity
+          to:
+            - unavailable
+            - unknown
+          for:
+            minutes: 5
+        - trigger: state
           entity_id: input_boolean.grow_tent_automation_enabled
-          state: "on"
+          to: "off"
+          id: master_off
+      variables:
+        why: >-
+          {% set rh = states('sensor.tent_average_humidity') | float(none) %}
+          {% set reading = states['sensor.tent_average_humidity'] %}
+          {% set plug = states['switch.tent_humidifier'] %}
+          {% set still = (now() - reading.last_changed).total_seconds() if reading else 0 %}
+          {% set running = (now() - plug.last_changed).total_seconds() if plug else 0 %}
+          {% if trigger.id == 'master_off' %}master
+          {%- elif rh is none %}{{ 'lost' if still >= 295 else 'wait' }}
+          {%- elif rh >= states('input_number.tent_humidifier_target_rh') | float(65) %}target
+          {%- elif still >= 7200 and running >= 7200 %}frozen
+          {%- else %}wait{% endif %}
+      conditions:
         - condition: state
           entity_id: switch.tent_humidifier
           state: "on"
-      action:
-        - service: switch.turn_off
+        - condition: template
+          value_template: >-
+            {{ why == 'master'
+               or (why != 'wait' and is_state('input_boolean.grow_tent_automation_enabled', 'on')) }}
+      actions:
+        - action: switch.turn_off
           target:
             entity_id: switch.tent_humidifier
+        # A frozen reading still looks "too dry", so it would switch straight back on.
+        - if:
+            - condition: template
+              value_template: "{{ why == 'frozen' }}"
+          then:
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.tent_humidity_mode
+              data:
+                option: "Off"
+        - if:
+            - condition: template
+              value_template: "{{ why in ['lost', 'frozen'] }}"
+          then:
+            - action: notify.mobile_app_sm_a166w
+              data:
+                title: Humidifier Switched Off
+                message: >-
+                  {% if why == 'lost' -%}
+                  Tent humidity reading is gone. The humidifier restarts by itself when it returns.
+                  {%- else -%}
+                  Tent humidity has read {{ states('sensor.tent_average_humidity') }}% without moving
+                  for 2 h while the humidifier ran. Check the sensors, then set Humidity Mode back
+                  to Humidify.
+                  {%- endif %}
         - delay: "00:01:00"
-        - service: fan.turn_off
+        # Unless it was switched back on during that minute.
+        - condition: state
+          entity_id: switch.tent_humidifier
+          state: "off"
+        - action: fan.turn_off
           target:
             entity_id: fan.tent_humidifier_fan_pwm
+      mode: single
 
 # Safety: shut off fogger if reservoir temp exceeds 38°C
     - id: humidifier_overheat_shutoff
       alias: "Tent Humidifier - Overheat Shutoff"
-      trigger:
-        - platform: numeric_state
+      initial_state: true
+      triggers:
+        - trigger: numeric_state
           entity_id: sensor.tent_humidifier_reservoir_temperature
           above: 38
-      action:
-        - service: switch.turn_off
+    # Also when the fogger is switched on while the water is already hot.
+        - trigger: state
+          entity_id: switch.tent_humidifier
+          to: "on"
+      conditions:
+        - condition: numeric_state
+          entity_id: sensor.tent_humidifier_reservoir_temperature
+          above: 38
+      actions:
+        - action: switch.turn_off
+          continue_on_error: true
           target:
             entity_id: switch.tent_humidifier
-        - service: fan.turn_off
+        - action: fan.turn_off
+          continue_on_error: true
           target:
             entity_id: fan.tent_humidifier_fan_pwm
-        - service: notify.persistent_notification
+        # Stay off until someone has looked at it.
+        - action: input_select.select_option
+          target:
+            entity_id: input_select.tent_humidity_mode
           data:
+            option: "Off"
+        - action: notify.mobile_app_sm_a166w
+          data:
+            title: Humidifier Overheat
+            message: >-
+              Fogger shut off: reservoir at {{ states('sensor.tent_humidifier_reservoir_temperature') }}°C,
+              limit 38°C. Humidity Mode is now Off. Check water level and float valve.
+        - action: persistent_notification.create
+          data:
+            notification_id: tent_humidifier_overheat
             title: "Humidifier Overheat"
             message: >
-              Fogger shut off — reservoir temperature exceeded 38°C
-              ({{ states('sensor.tent_humidifier_reservoir_temperature') }}°C).
-              Check water level and float valve.
+              {{ now().strftime('%Y-%m-%d %H:%M:%S') }} — fogger shut off, reservoir temperature
+              exceeded 38°C ({{ states('sensor.tent_humidifier_reservoir_temperature') }}°C).
+              Humidity Mode set to Off. Check water level and float valve.
+      mode: single
+
+# Safety: nonstop run. 4 h = warning, 12 h = off.
+    - id: humidifier_long_run
+      alias: "Tent Humidifier - Long Run"
+      initial_state: true
+      description: >
+        A humidifier that never reaches its target is out of water, broken, or losing to
+        the ventilation. Phone warning after 4 h nonstop; after 12 h it is switched off
+        and Humidity Mode is set to Off.
+      triggers:
+        - trigger: state
+          entity_id: switch.tent_humidifier
+          to: "on"
+          for:
+            hours: 4
+          id: warn
+        - trigger: state
+          entity_id: switch.tent_humidifier
+          to: "on"
+          for:
+            hours: 12
+          id: cut
+      actions:
+        - if:
+            - condition: trigger
+              id: cut
+          then:
+            - action: switch.turn_off
+              target:
+                entity_id: switch.tent_humidifier
+            - action: fan.turn_off
+              continue_on_error: true
+              target:
+                entity_id: fan.tent_humidifier_fan_pwm
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.tent_humidity_mode
+              data:
+                option: "Off"
+        - action: notify.mobile_app_sm_a166w
+          data:
+            title: "{{ 'Humidifier Switched Off' if trigger.id == 'cut' else 'Humidifier Running 4 h Nonstop' }}"
+            message: >-
+              Tent is at {{ states('sensor.tent_average_humidity') }}%, target
+              {{ states('input_number.tent_humidifier_target_rh') }}%.
+              {% if trigger.id == 'cut' -%}
+              It ran 12 h without getting there. Check water, fogger and ventilation, then set
+              Humidity Mode back to Humidify.
+              {%- else -%}
+              Check water, fogger and ventilation. It switches off at 12 h.
+              {%- endif %}
+      mode: queued
 
 ########## DEHUMIDIFY MODE ##########
 

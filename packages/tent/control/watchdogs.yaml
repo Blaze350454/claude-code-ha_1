@@ -4,7 +4,8 @@ tent_control_watchdogs:
     # Critical Irrigation Offline Watchdog
     # Pages immediately when any pillar of the irrigation stack is offline >5 min.
     # Catches: ESP32 controller drop (wifi/power), HS300 (c074) cloud-API crash
-    # or network drop.
+    # or network drop, and grow-tent-one, the board with both table floats and the
+    # drain pump (2026-12-28: without it there is no flood protection at all).
     #
     # Not watched: KP303 [53db] "Power Strip Tent" — currently unplugged spare
     # with no active outlets. When that strip comes back into use, add a third
@@ -18,9 +19,9 @@ tent_control_watchdogs:
     - id: watchdog_irrigation_critical_offline
       alias: "Watchdog — Irrigation Critical Device Offline"
       description: >
-        Fires when the ESP32 controller, or the HS300 power strip (c074) cloud
-        connection, has been offline for 5+ min. Pushes to phone and posts a
-        persistent notification in HA.
+        Fires when the ESP32 controller, the flood sensor board (grow-tent-one) or the
+        HS300 power strip (c074) cloud connection has been offline for 5+ min. Pushes
+        to phone and posts a persistent notification in HA.
       mode: parallel
       max: 5
       triggers:
@@ -32,6 +33,12 @@ tent_control_watchdogs:
           to: unavailable
           for: "00:05:00"
           id: esp32_controller
+        # grow-tent-one: same reasoning, one float stands in for the whole board.
+        - trigger: state
+          entity_id: binary_sensor.table_drain_full
+          to: unavailable
+          for: "00:05:00"
+          id: flood_board
         - trigger: state
           entity_id: binary_sensor.tp_link_power_strip_c074_cloud_connection
           to:
@@ -42,9 +49,11 @@ tent_control_watchdogs:
       variables:
         device_label:
           esp32_controller: "ESP32 tent-irrigation-controller (float switches, valves, pressure/flow/temp sensors)"
+          flood_board: "Flood sensor board grow-tent-one (table floats + drain pump): NO flood protection"
           power_strip_c074: "HS300 power strip [c074 — Tent Irrigation Power Strip] cloud connection lost"
         hint:
           esp32_controller: "Check device power + wifi. ESPHome dashboard: http://192.168.2.14:6052"
+          flood_board: "Scheduled feeds are skipped while it is offline. Check the Tent Controller plug (switch.controller_tent) + wifi. ESPHome dashboard: http://192.168.2.14:6052"
           # The old hint pointed at a cloud-API service on :8765. That service is
           # GONE (nothing listens on 8765, no unit exists) — the strip runs on the
           # NATIVE tplink integration now. Verified 2026-08-05.
@@ -65,7 +74,7 @@ tent_control_watchdogs:
               **{{ device_label[trigger.id] }}**
 
               Entity `{{ trigger.entity_id }}` is `{{ trigger.to_state.state }}`
-              (since {{ trigger.from_state.last_changed }}).
+              (since {{ as_local(trigger.to_state.last_changed).strftime('%Y-%m-%d %H:%M') }}).
 
               {{ hint[trigger.id] }}
 

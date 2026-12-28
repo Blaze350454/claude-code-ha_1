@@ -95,6 +95,7 @@ tent_irrigation_lines:
   automation:
     - id: tent_irrigation_single_pump_interlock
       alias: Tent Irrigation — Single-Pump Interlock
+      initial_state: true
       description: >
         Backstop for the one-pump plumbing (2026-10-31). The pump may run only
         with EXACTLY one IN valve open.

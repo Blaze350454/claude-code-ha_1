@@ -8,6 +8,8 @@ tent_irrigation_reservoirs:
         float never trips within input_number.feed_fill_timeout_duration,
         closes the valve as a safety timeout. Adjust the helper if you
         change reservoir size, line size, or supply pressure.
+        Stays on under STOP ALL (2026-12-28), so a hand fill always has its time limit.
+      initial_state: true
       triggers:
         - trigger: state
           entity_id: valve.feed_fill_valve_irrigation_tent
@@ -17,6 +19,10 @@ tent_irrigation_reservoirs:
             - platform: numeric_state
               entity_id: sensor.feed_level_irrigation_tent
               above: 99
+            # Closed by hand, by a stop button or by the full block: done, no alert.
+            - trigger: state
+              entity_id: valve.feed_fill_valve_irrigation_tent
+              to: 'closed'
           timeout:
             seconds: "{{ states('input_number.feed_fill_timeout_duration') | int }}"
         - action: valve.close_valve
@@ -26,14 +32,20 @@ tent_irrigation_reservoirs:
             - condition: template
               value_template: '{{ wait.completed == false }}'
           then:
+            # Give the valve a moment to report, so the message says what is true.
+            - wait_template: "{{ is_state('valve.feed_fill_valve_irrigation_tent', 'closed') }}"
+              timeout: "00:00:05"
+              continue_on_timeout: true
             - action: notify.mobile_app_sm_a166w
               data:
                 title: Feed Fill Timeout
                 message: >
                   Feed fill valve was open for
                   {{ states('input_number.feed_fill_timeout_duration') | int }} sec
-                  without the full float tripping — auto-closed. Verify
-                  reservoir level and float sensor.
+                  without the full float tripping —
+                  {{ 'auto-closed. Verify reservoir level and float sensor.'
+                     if is_state('valve.feed_fill_valve_irrigation_tent', 'closed')
+                     else 'and it did NOT confirm closing. Shut the water supply by hand.' }}
       mode: single
     - id: fill_flush_reservoir
       alias: Fill — Flush Reservoir
@@ -43,6 +55,8 @@ tent_irrigation_reservoirs:
         float never trips within input_number.flush_fill_timeout_duration,
         closes the valve as a safety timeout. Adjust the helper if you
         change reservoir size, line size, or supply pressure.
+        Stays on under STOP ALL (2026-12-28), so a hand fill always has its time limit.
+      initial_state: true
       triggers:
         - trigger: state
           entity_id: valve.flush_fill_valve_irrigation_tent
@@ -52,6 +66,10 @@ tent_irrigation_reservoirs:
             - platform: numeric_state
               entity_id: sensor.flush_level_irrigation_tent
               above: 99
+            # Closed by hand, by a stop button or by the full block: done, no alert.
+            - trigger: state
+              entity_id: valve.flush_fill_valve_irrigation_tent
+              to: 'closed'
           timeout:
             seconds: "{{ states('input_number.flush_fill_timeout_duration') | int }}"
         - action: valve.close_valve
@@ -61,14 +79,20 @@ tent_irrigation_reservoirs:
             - condition: template
               value_template: '{{ wait.completed == false }}'
           then:
+            # Give the valve a moment to report, so the message says what is true.
+            - wait_template: "{{ is_state('valve.flush_fill_valve_irrigation_tent', 'closed') }}"
+              timeout: "00:00:05"
+              continue_on_timeout: true
             - action: notify.mobile_app_sm_a166w
               data:
                 title: Flush Fill Timeout
                 message: >
                   Flush fill valve was open for
                   {{ states('input_number.flush_fill_timeout_duration') | int }} sec
-                  without the full float tripping — auto-closed. Verify
-                  reservoir level and float sensor.
+                  without the full float tripping —
+                  {{ 'auto-closed. Verify reservoir level and float sensor.'
+                     if is_state('valve.flush_fill_valve_irrigation_tent', 'closed')
+                     else 'and it did NOT confirm closing. Shut the water supply by hand.' }}
       mode: single
     - id: alert_feed_reservoir_dry
       alias: Alert — Feed Reservoir Dry

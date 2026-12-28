@@ -60,10 +60,13 @@ tent_control_safety:
     - id: safety_table_drain_flood_stop
       alias: "Safety — Table Drain Flood Stop"
       description: >
-        When the table drain float reports FULL, close inflow valves and stop
-        the irrigation pump so no more water enters the tent. Drain loop is
+        When the table drain float reports FULL, stop the irrigation pump and close
+        every inflow valve so no more water enters the tent. Drain loop is
         intentionally untouched — the existing `Irrigation — Table Drain Pump`
         automation runs the drain pump and must keep power.
+
+        Then it switches STOP WATER on (2026-12-28), so the dashboard shows why no
+        feed is running. Feeds stay off until STOP WATER is switched off by hand.
 
         Pump shutdowns are issued one outlet at a time with 300 ms between
         them. A simultaneous burst against the HS300 (5 outlets at once via
@@ -74,6 +77,7 @@ tent_control_safety:
         cascade self-heals within seconds.
 
         Fires regardless of the automation-enabled master toggle (safety first).
+      initial_state: true
       triggers:
         - trigger: state
           entity_id: binary_sensor.table_drain_full
@@ -83,20 +87,26 @@ tent_control_safety:
         # Cancel everything that could reopen a line or restart the pump BEFORE
         # closing the valves (2026-12-08 audit: a flush-day feed cycle used to
         # reopen the flush line and restart the pump after a flood stop).
-        # The feed trigger stays OFF afterwards; it comes back when Stop Water or
-        # All Off is released, or when maintenance mode is exited.
+        # The feed trigger stays OFF afterwards; it comes back when Stop Water
+        # (switched on below) is released. This cancel list is a deliberate copy of
+        # script.tent_irrigation_cancel_runs: a safety trip must not depend on it.
+        # continue_on_error throughout: one device that refuses must not stop the rest.
         - action: automation.turn_off
           target:
             entity_id: automation.tent_irrigation_feed_trigger
         - action: script.turn_off
           target:
             entity_id:
+              - script.tent_irrigation_advance_to_next_feed
               - script.run_feed_cycle
               - script.run_feed_now
               - script.run_flush_now
               - script.tent_test_cycle
               - script.tent_feed_line_open
               - script.tent_flush_line_open
+              - script.run_night_pulse
+              - script.tent_air_burst
+              - script.tent_stir_burst
         # Cancelling Feed/Flush Now or the test cycle skips their own shutdown, so
         # clear their flags or the next button press reads as a "stop" toggle.
         - action: input_boolean.turn_off
@@ -105,37 +115,35 @@ tent_control_safety:
               - input_boolean.feed_now_running
               - input_boolean.flush_now_running
               - input_boolean.tent_test_cycle_running
-        - action: valve.close_valve
-          target:
-            label_id:
-              - sys_irrigation
-              - fn_valve
-              - sub_irrigation_feed_loop
-        - action: valve.close_valve
-          target:
-            label_id:
-              - sys_irrigation
-              - fn_valve
-              - sub_irrigation_flush_loop
-        # Single-pump valve (2026-10-20) by name, so it is covered even (MAIN was dropped 2026-10-23)
-        # before the registry labels are applied after the first flash.
-        - action: valve.close_valve
-          target:
-            entity_id:
-              - valve.feed_return_valve_irrigation_tent
         - action: switch.turn_off
+          continue_on_error: true
           target:
             entity_id: switch.feed_pump_irrigation_tent
+        # Every valve on the irrigation ESP, by name. The flush drain is on this list
+        # too: it empties the line onto the same table drain.
+        - action: valve.close_valve
+          continue_on_error: true
+          target:
+            entity_id:
+              - valve.feed_valve_irrigation_tent
+              - valve.feed_return_valve_irrigation_tent
+              - valve.flush_valve_irrigation_tent
+              - valve.flush_drain_valve_irrigation_tent
+              - valve.feed_fill_valve_irrigation_tent
+              - valve.flush_fill_valve_irrigation_tent
         - delay: "00:00:00.300"
         - action: switch.turn_off
+          continue_on_error: true
           target:
             entity_id: switch.feed_stir_pump_irrigation_tent
         - delay: "00:00:00.300"
         - action: switch.turn_off
+          continue_on_error: true
           target:
             entity_id: switch.flush_stir_pump_irrigation_tent
         - delay: "00:00:00.300"
         - action: switch.turn_off
+          continue_on_error: true
           target:
             entity_id: switch.air_pump_irrigation_tent
         - delay: "00:00:01"
@@ -169,14 +177,20 @@ tent_control_safety:
             - action: switch.turn_off
               target:
                 entity_id: switch.air_pump_irrigation_tent
-        # HS300 Plug 3 powers the irrigation ESP32 (2026-10-31) — the valves
-        # must stay controllable to close.
+        # HS300 Plug 3 powered the irrigation ESP32 from 2026-10-31; since 2026-11-28 it
+        # has been off with the ESP still running, so the ESP is plugged in elsewhere.
+        # Switch it on only if the valves really are unreachable, never blindly: what
+        # is plugged in there now is not recorded.
         - if:
             - condition: state
               entity_id: switch.irrigation_controller_tent
               state: "off"
+            - condition: state
+              entity_id: valve.feed_valve_irrigation_tent
+              state: "unavailable"
           then:
             - action: switch.turn_on
+              continue_on_error: true
               target:
                 entity_id: switch.irrigation_controller_tent
         - if:
@@ -185,36 +199,66 @@ tent_control_safety:
               state: "off"
           then:
             - action: switch.turn_on
+              continue_on_error: true
               target:
                 entity_id: switch.controller_tent
+        # Latch: a stop he can see and must release himself.
+        - action: input_boolean.turn_on
+          target:
+            entity_id: input_boolean.irrigation_tent_kill_water
         - action: notify.mobile_app_sm_a166w
           data:
             title: "TENT FLOOD STOP"
-            message: >
+            message: >-
               Table drain reported FULL at {{ now().strftime('%H:%M:%S') }}.
-              Closed feed+flush inflow valves, stopped the irrigation pump.
-              Drain pump is handling overflow. Investigate before resuming.
+              {% if not has_value('valve.feed_valve_irrigation_tent') -%}
+              Irrigation controller OFFLINE: could not confirm the valves are closed.
+              {%- else -%}
+              Feed, flush and fill valves closed.
+              {%- endif %}
+              {% if is_state('switch.feed_pump_irrigation_tent', 'off') -%}
+              Irrigation pump off.
+              {%- else -%}
+              Irrigation pump did NOT confirm off: unplug it.
+              {%- endif %}
+              {% if is_state('switch.table_drain_pump_irrigation_tent', 'on') -%}
+              Drain pump is running.
+              {%- else -%}
+              Drain pump is NOT running: empty the table by hand.
+              {%- endif %}
+              STOP WATER is now ON, so no feeds until you switch it off.
         - action: persistent_notification.create
           data:
             notification_id: tent_flood_stop
             title: "Tent Flood Stop triggered"
             message: >
               {{ now().strftime('%Y-%m-%d %H:%M:%S') }} — binary_sensor.table_drain_full
-              went ON. All feed+flush inflow halted. Drain pump engaged.
+              went ON. Feed, flush and fill inflow stopped. STOP WATER is ON: feeds stay
+              off until it is switched off.
       mode: single
 
     - id: safety_flower_night_humidifier_warning
       alias: "Safety — Flower Night Humidity High Warning"
       description: >
-        During flower nights, warn if humidity rises above 60% even though
-        humidifier is blocked — may need to run dehumidifier.
+        During flower nights, warn if humidity is above 60% even though
+        humidifier is blocked — may need to run dehumidifier. Checked when humidity
+        crosses 60%, and 10 min after lights-off in case it was already above
+        (2026-12-28: that case used to stay silent all night).
       triggers:
         - trigger: numeric_state
           entity_id: sensor.tent_average_humidity
           above: 60
           for:
             minutes: 10
+        - trigger: state
+          entity_id: binary_sensor.tent_lights_on
+          to: "off"
+          for:
+            minutes: 10
       conditions:
+        - condition: numeric_state
+          entity_id: sensor.tent_average_humidity
+          above: 60
         - condition: template
           value_template: >
             {{ states('input_select.grow_tent_growth_stage')
@@ -226,6 +270,12 @@ tent_control_safety:
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
       actions:
+        - action: notify.mobile_app_sm_a166w
+          data:
+            title: Flower Night Humidity High
+            message: >-
+              Tent is at {{ states('sensor.tent_average_humidity') }}% with lights off in flower.
+              Bud rot risk above 60%. Dehumidify or add ventilation.
         - action: persistent_notification.create
           data:
             title: "Flower Night — High Humidity Warning"

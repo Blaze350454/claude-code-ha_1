@@ -10,10 +10,11 @@ tent_irrigation_test_cycle:
   # Times live in the variables block at the top of the script.
   #
   # Each cycle refuses to start a pump step on a dry tank, and a pump step ends
-  # early if its tank runs dry. Flood Stop and the run-time watchdog both cancel
-  # this script. Starting it also arms the protective automations it relies on
-  # (run-time watchdog, table drain pump, dry blocks, startup recovery), which
-  # All Off had left switched off.
+  # early if its tank runs dry. STOP ALL, STOP WATER, maintenance mode, lights-off,
+  # Flood Stop and the run-time watchdog all cancel this script. It may be STARTED
+  # with STOP ALL already on (bench testing), but not onto a full table. Starting it
+  # also arms the protective automations it relies on (run-time watchdog, table drain
+  # pump, dry blocks, startup recovery), in case maintenance mode has them paused.
 
   input_boolean:
     tent_test_cycle_running:
@@ -64,6 +65,22 @@ tent_irrigation_test_cycle:
                 title: Test Cycle Blocked
                 message: A feed, Feed Now or Flush Now is running. Wait for it to finish.
             - stop: "Another irrigation run holds the pump"
+        - if:
+            - condition: template
+              value_template: >-
+                {{ not has_value('switch.feed_pump_irrigation_tent')
+                   or not has_value('valve.feed_valve_irrigation_tent')
+                   or is_state('binary_sensor.table_drain_full', 'on') }}
+          then:
+            - action: notify.mobile_app_sm_a166w
+              data:
+                title: Test Cycle Blocked
+                message: >-
+                  {% if not has_value('switch.feed_pump_irrigation_tent') %}Power strip offline. {% endif -%}
+                  {% if not has_value('valve.feed_valve_irrigation_tent') %}Irrigation controller offline. {% endif -%}
+                  {% if is_state('binary_sensor.table_drain_full', 'on') %}Table drain is FULL. {% endif -%}
+                  Nothing was started.
+            - stop: "Equipment offline or table full"
 
         # --- Arm the protective automations (idempotent) ---
         - action: automation.turn_on

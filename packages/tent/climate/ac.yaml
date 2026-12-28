@@ -1,46 +1,107 @@
 tent_climate_ac:
   automation:
+    # Reworked 2026-12-28: phone push added, and it keeps going until the tent has
+    # actually cooled. Before, it was HA-only, it checked once after 15 min and then
+    # gave up, and the 15-min day/night re-apply switched its boost straight off
+    # (day_night.yaml now leaves the power modes alone while this is running).
     - id: ac_overheat_alert
       alias: "AC — Overheat Alert"
       description: >
-        If tent temperature stays above 30°C for 5 minutes, activate boost mode
-        and send a notification. Turns off boost after 15 min if temp has dropped.
+        Tent above 30°C for 5 minutes: AC boost on, phone push and HA notification.
+        Repeats every 30 min until the tent is below 29°C, then boost off and an
+        all-clear. Also looks 5 min after an HA start, in case it was already hot.
       triggers:
         - trigger: numeric_state
           entity_id: sensor.tent_average_temperature
           above: 30
           for:
             minutes: 5
+        - trigger: homeassistant
+          event: start
+          id: ha_start
       conditions:
         - condition: state
           entity_id: input_boolean.grow_tent_automation_enabled
           state: "on"
       actions:
-    # continue_on_error: the AC can be unplugged/unavailable — the overheat
-    # NOTIFICATION below must still go out even when boost can't be set.
-        - action: switch.turn_on
-          continue_on_error: true
-          target:
-            entity_id: switch.boost_mode_air_conditioner_tent
-        - action: persistent_notification.create
-          data:
-            title: "Tent Overheat Warning"
-            message: >
-              Tent temperature is {{ states('sensor.tent_average_temperature') }}°C — above 30°C
-              for 5 minutes. Boost mode activated. Check lights, ventilation, and AC.
-        - delay:
-            minutes: 15
+        - if:
+            - condition: trigger
+              id: ha_start
+          then:
+            - delay:
+                minutes: 5
         - condition: numeric_state
           entity_id: sensor.tent_average_temperature
-          below: 29
-        - action: switch.turn_off
-          continue_on_error: true
-          target:
-            entity_id: switch.boost_mode_air_conditioner_tent
-        - action: persistent_notification.create
-          data:
-            title: "Tent Overheat Resolved"
-            message: >
-              Temperature back to {{ states('sensor.tent_average_temperature') }}°C. Boost mode deactivated.
+          above: 30
+        - repeat:
+            sequence:
+              # continue_on_error: the AC can be unplugged/unavailable — the overheat
+              # push below must still go out even when boost can't be set.
+              - action: switch.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: switch.boost_mode_air_conditioner_tent
+              - action: notify.mobile_app_sm_a166w
+                data:
+                  title: Tent Overheat Warning
+                  message: >-
+                    Tent is at {{ states('sensor.tent_average_temperature') }}°C, above 30°C.
+                    {% if is_state('switch.boost_mode_air_conditioner_tent', 'on') -%}
+                    AC boost is on.
+                    {%- else -%}
+                    AC boost could NOT be switched on.
+                    {%- endif %}
+                    Check lights, ventilation and AC. Repeats every 30 min until below 29°C.
+              - action: persistent_notification.create
+                data:
+                  notification_id: tent_overheat
+                  title: "Tent Overheat Warning"
+                  message: >
+                    {{ now().strftime('%Y-%m-%d %H:%M:%S') }} — tent temperature is
+                    {{ states('sensor.tent_average_temperature') }}°C, above 30°C.
+                    Check lights, ventilation, and AC.
+              - wait_for_trigger:
+                  - trigger: numeric_state
+                    entity_id: sensor.tent_average_temperature
+                    below: 29
+                  - trigger: state
+                    entity_id: input_boolean.grow_tent_automation_enabled
+                    to: "off"
+                timeout:
+                  minutes: 30
+                continue_on_timeout: true
+            # Ends when cooled, when the master toggle goes off (hands off from then
+            # on), or when the sensor is gone (the offline banner covers that, and a
+            # reading above 30°C starts this again when it returns).
+            until:
+              - condition: template
+                value_template: >-
+                  {{ states('sensor.tent_average_temperature') | float(0) < 29
+                     or is_state('input_boolean.grow_tent_automation_enabled', 'off') }}
+        - condition: state
+          entity_id: input_boolean.grow_tent_automation_enabled
+          state: "on"
+        - if:
+            - condition: template
+              value_template: "{{ states('sensor.tent_average_temperature') | is_number }}"
+          then:
+            - action: switch.turn_off
+              continue_on_error: true
+              target:
+                entity_id: switch.boost_mode_air_conditioner_tent
+            - action: notify.mobile_app_sm_a166w
+              data:
+                title: Tent Overheat Resolved
+                message: >-
+                  Back to {{ states('sensor.tent_average_temperature') }}°C. AC boost off.
+            - action: persistent_notification.dismiss
+              data:
+                notification_id: tent_overheat
+          else:
+            - action: notify.mobile_app_sm_a166w
+              data:
+                title: Tent Overheat — Sensor Lost
+                message: >-
+                  Tent was above 30°C and the temperature sensors have now gone offline.
+                  AC boost is left ON. Check the tent.
       mode: single
-

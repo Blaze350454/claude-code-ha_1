@@ -2,20 +2,53 @@ test_write_access:
   alias: Test
   sequence: []
 
+# The ONE way to stop all reservoir air and stir (reworked 2026-12-28).
+# Cancels the burst scripts first: a cancelled burst never reaches its own "pump
+# off", and a night pulse left running would switch the stir pump back on later.
+# Then the pumps go off one at a time (switching four strip sockets at once has
+# been seen to drop other sockets), and the diverter returns to its rest position.
 stop_alternating:
   alias: Stop Air/Stir Alternating
   sequence:
+  - action: script.turn_off
+    target:
+      entity_id:
+      - script.run_night_pulse
+      - script.tent_air_burst
+      - script.tent_stir_burst
   - action: input_boolean.turn_off
     target:
       entity_id: input_boolean.alternating_active
   - action: switch.turn_off
+    continue_on_error: true
     target:
-      entity_id:
-      - switch.air_pump_irrigation_tent
-      - switch.feed_stir_pump_irrigation_tent
-      - switch.flush_stir_pump_irrigation_tent
-    data: {}
-  mode: single
+      entity_id: switch.air_pump_irrigation_tent
+  - delay:
+      milliseconds: 300
+  - action: switch.turn_off
+    continue_on_error: true
+    target:
+      entity_id: switch.feed_stir_pump_irrigation_tent
+  - delay:
+      milliseconds: 300
+  - action: switch.turn_off
+    continue_on_error: true
+    target:
+      entity_id: switch.flush_stir_pump_irrigation_tent
+  - if:
+    - condition: template
+      value_template: >-
+        {{ states('select.air_route_irrigation_tent')
+           not in ['Both Open', 'unavailable', 'unknown'] }}
+    then:
+    - action: select.select_option
+      continue_on_error: true
+      target:
+        entity_id: select.air_route_irrigation_tent
+      data:
+        option: "Both Open"
+  # queued: two stops at once must both finish, never drop one.
+  mode: queued
   icon: mdi:stop
 
 run_night_pulse:
@@ -42,8 +75,8 @@ run_night_pulse:
   # the air reaches FEED. Switching the pump directly left the cam at Both Open and
   # split the air between both tanks (fixed 2026-10-31). Called as an action, so it
   # blocks until the burst ends, then the burst returns the cam to Both Open.
-  # continue_on_error: if the ESP is offline the burst aborts before the pump starts;
-  # skip the air but still run the post-stir and clear alternating_active.
+  # If the diverter is offline or STOP AIR/STIR is held, the burst ends before its pump
+  # starts and this carries on: post-stir, then clear alternating_active.
   - action: script.tent_air_burst
     continue_on_error: true
     data:
@@ -113,6 +146,14 @@ tent_stir_burst:
           {% set turn = turnover | float(1) %}
           {% set mins = (frac * cap / lpm) * turn %}
           {{ [[mins, 0.5] | max, 15] | min | round(2) }}
+    # STOP AIR/STIR held: no stir from any caller. A plain stop, so a feed or
+    # flush that asked for the stir carries on without it.
+    - if:
+        - condition: state
+          entity_id: input_boolean.irrigation_tent_kill_aeration
+          state: 'on'
+      then:
+        - stop: "STOP AIR/STIR is on"
     - action: switch.turn_on
       target:
         entity_id: "{{ stir_entity }}"
@@ -163,6 +204,31 @@ run_feed_cycle:
         title: Feed Blocked — Reservoir Dry
         message: Feed cycle blocked. Feed reservoir is dry. Refill before next feed.
     - stop: "Feed reservoir dry"
+  # Everything this feed uses must be online, and the flood board must say the table
+  # is not full (2026-12-28). HA silently skips commands to an offline device, so a
+  # feed with the strip or controller dark used to be stamped as done with no water
+  # moved. Waits up to 5 min for a reboot or Wi-Fi drop, then skips with an alert.
+  - wait_template: >-
+      {{ ['switch.feed_pump_irrigation_tent', 'valve.feed_valve_irrigation_tent',
+          'valve.feed_return_valve_irrigation_tent', 'valve.flush_valve_irrigation_tent',
+          'valve.flush_drain_valve_irrigation_tent'] | reject('has_value') | list | count == 0
+         and is_state('binary_sensor.table_drain_full', 'off') }}
+    timeout: "00:05:00"
+    continue_on_timeout: true
+  - if:
+    - condition: template
+      value_template: "{{ not wait.completed }}"
+    then:
+    - action: notify.mobile_app_sm_a166w
+      data:
+        title: Feed Skipped
+        message: >-
+          {% if not has_value('switch.feed_pump_irrigation_tent') %}Power strip offline. {% endif -%}
+          {% if not has_value('valve.feed_valve_irrigation_tent') %}Irrigation controller offline. {% endif -%}
+          {% if is_state('binary_sensor.table_drain_full', 'on') %}Table drain is FULL. {% endif -%}
+          {% if not has_value('binary_sensor.table_drain_full') %}Flood sensor board (grow-tent-one) offline. {% endif -%}
+          Waited 5 min, then skipped this feed. Fix it, then press Feed Now if the plants need water.
+    - stop: "Equipment offline or table full"
   - action: input_datetime.set_datetime
     target:
       entity_id: input_datetime.last_feed_time
@@ -355,15 +421,11 @@ tent_irrigation_advance_to_next_feed:
       data:
         datetime: '{{ (strptime(next_feed_dt, ''%Y-%m-%d %H:%M:%S'') - timedelta(minutes=states(''input_number.feed_settle_duration'') | float(3))) | string }}'
     else:
-    - action: input_datetime.set_datetime
-      target:
-        entity_id: input_datetime.next_feed_time
-      data:
-        datetime: >
-          {% set on_total = lights_on_hour | int * 60 + lights_on_min | int + 5 %}
-          {% set h = (on_total // 60) % 24 %}
-          {% set m = on_total % 60 %}
-          {{ (now().date() + timedelta(days=1)) | string ~ ' ' ~ '%02d:%02d:00' | format(h, m) }}
+    # That was the last feed of this light window: point everything at feed 1 of the
+    # next one. The rebuild script already does exactly that. (The copy that lived here
+    # counted from today's date and booked it a day late, because the last feed runs
+    # after midnight. Fixed 2026-12-28.)
+    - action: script.tent_irrigation_rebuild_feed_schedule
   # Keep next_flush_time fresh: after the last feed of a flush-day the day
   # counter has just reset to 0, so this rolls next flush forward one interval.
   - action: script.tent_irrigation_set_next_flush
@@ -398,6 +460,9 @@ run_flush_now:
     - action: valve.close_valve
       target:
         entity_id: valve.flush_drain_valve_irrigation_tent
+    # Cancelled while still aerating or stirring: that burst was killed before its own
+    # "pump off", so stop air and stir here (2026-12-28).
+    - action: script.stop_alternating
     - action: input_boolean.turn_off
       target:
         entity_id: input_boolean.flush_now_running
@@ -437,6 +502,31 @@ run_flush_now:
         title: Flush Blocked — Reservoir Dry
         message: Flush reservoir is empty. Refill before flushing.
     - stop: "Flush reservoir dry"
+  - if:
+    - condition: template
+      value_template: >-
+        {{ not has_value('switch.feed_pump_irrigation_tent')
+           or not has_value('valve.flush_valve_irrigation_tent')
+           or is_state('binary_sensor.table_drain_full', 'on') }}
+    then:
+    - action: notify.mobile_app_sm_a166w
+      data:
+        title: Flush Blocked
+        message: >-
+          {% if not has_value('switch.feed_pump_irrigation_tent') %}Power strip offline. {% endif -%}
+          {% if not has_value('valve.flush_valve_irrigation_tent') %}Irrigation controller offline. {% endif -%}
+          {% if is_state('binary_sensor.table_drain_full', 'on') %}Table drain is FULL. {% endif -%}
+          Nothing was started.
+    - stop: "Equipment offline or table full"
+  # Warn only: a hand-started run is being watched.
+  - if:
+    - condition: template
+      value_template: "{{ not has_value('binary_sensor.table_drain_full') }}"
+    then:
+    - action: notify.mobile_app_sm_a166w
+      data:
+        title: Flushing Without Flood Protection
+        message: Flood sensor board (grow-tent-one) is offline. Watch the table.
   # --- Run the flush ---
   - variables:
       total_seconds: "{{ (states('input_number.flush_now_duration') | float(15) * 60) | round | int }}"
@@ -447,6 +537,8 @@ run_flush_now:
   - action: input_boolean.turn_on
     target:
       entity_id: input_boolean.flush_now_running
+  # A feed-tank air burst already running would make HA drop the flush-tank burst below.
+  - action: script.stop_alternating
   # Fully aerate + homogenize the flush reservoir before flushing
   - action: input_text.set_value
     target:
@@ -581,6 +673,31 @@ run_feed_now:
         title: Feed Blocked — Reservoir Dry
         message: Feed reservoir is empty. Refill before feeding.
     - stop: "Feed reservoir dry"
+  - if:
+    - condition: template
+      value_template: >-
+        {{ not has_value('switch.feed_pump_irrigation_tent')
+           or not has_value('valve.feed_valve_irrigation_tent')
+           or is_state('binary_sensor.table_drain_full', 'on') }}
+    then:
+    - action: notify.mobile_app_sm_a166w
+      data:
+        title: Feed Blocked
+        message: >-
+          {% if not has_value('switch.feed_pump_irrigation_tent') %}Power strip offline. {% endif -%}
+          {% if not has_value('valve.feed_valve_irrigation_tent') %}Irrigation controller offline. {% endif -%}
+          {% if is_state('binary_sensor.table_drain_full', 'on') %}Table drain is FULL. {% endif -%}
+          Nothing was started.
+    - stop: "Equipment offline or table full"
+  # Warn only: a hand-started run is being watched.
+  - if:
+    - condition: template
+      value_template: "{{ not has_value('binary_sensor.table_drain_full') }}"
+    then:
+    - action: notify.mobile_app_sm_a166w
+      data:
+        title: Feeding Without Flood Protection
+        message: Flood sensor board (grow-tent-one) is offline. Watch the table.
   # --- Run the feed ---
   - action: input_boolean.turn_on
     target:

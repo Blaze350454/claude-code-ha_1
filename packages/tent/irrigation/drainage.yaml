@@ -2,30 +2,83 @@ tent_irrigation_drainage:
   automation:
     - id: automation.table_drain_pump_control
       alias: Tent Irrigation — Table Drain Pump
-      description: Turns on drain pump when table is full, off when empty sensor goes dry
+      # Never switched off by a stop button: it only takes water OUT of the tent.
+      initial_state: true
+      description: >
+        Turns the drain pump on when the table is full, off when the empty float goes
+        dry. If the empty float reads dry while the table is full, that float has
+        failed: drains until the full float clears, plus 3 min, and says so.
+        Always gives up after 30 min, with an alert.
       triggers:
         - trigger: state
           entity_id: binary_sensor.table_drain_full
           to: 'on'
+        # Table already full when HA starts: there is no change to see, so look once.
+        - trigger: homeassistant
+          event: start
+      conditions:
+        - condition: state
+          entity_id: binary_sensor.table_drain_full
+          state: 'on'
       actions:
         - action: switch.turn_on
           target:
             entity_id: switch.table_drain_pump_irrigation_tent
-        - wait_for_trigger:
-            - platform: state
-              entity_id: binary_sensor.table_drain_empty
-              to: 'off'
-          timeout:
-            minutes: 30
-        - action: switch.turn_off
-          target:
-            entity_id: switch.table_drain_pump_irrigation_tent
-        - if:
-            - condition: template
-              value_template: '{{ wait.timed_out }}'
-          then:
+        - choose:
+            - conditions:
+                - condition: state
+                  entity_id: binary_sensor.table_drain_empty
+                  state: 'on'
+              sequence:
+                - wait_for_trigger:
+                    - trigger: state
+                      entity_id: binary_sensor.table_drain_empty
+                      to: 'off'
+                  timeout:
+                    minutes: 30
+                  continue_on_timeout: true
+                - action: switch.turn_off
+                  target:
+                    entity_id: switch.table_drain_pump_irrigation_tent
+                # `wait` only has completed / trigger / remaining. This alert tested
+                # `wait.timed_out`, which does not exist, so it could never send.
+                - if:
+                    - condition: template
+                      value_template: "{{ not wait.completed }}"
+                  then:
+                    - action: notify.mobile_app_sm_a166w
+                      data:
+                        title: Table Drain Alert
+                        message: >-
+                          Table drain pump ran for 30 minutes but the empty float never
+                          went dry. Pump is now off. Check the pump, its hose and the floats.
+          default:
             - action: notify.mobile_app_sm_a166w
               data:
-                title: Table Drain Alert
-                message: Table drain pump ran for 30 minutes but empty sensor never triggered — check pump and sensors.
+                title: Table Drain Float Fault
+                message: >-
+                  The FULL float is wet but the EMPTY float below it reads
+                  {{ 'dry' if is_state('binary_sensor.table_drain_empty', 'off') else 'nothing' }}.
+                  One of them has failed. Draining until the full float clears, plus 3 min.
+            - wait_for_trigger:
+                - trigger: state
+                  entity_id: binary_sensor.table_drain_full
+                  to: 'off'
+                  for: "00:03:00"
+              timeout:
+                minutes: 30
+              continue_on_timeout: true
+            - action: switch.turn_off
+              target:
+                entity_id: switch.table_drain_pump_irrigation_tent
+            - if:
+                - condition: template
+                  value_template: "{{ not wait.completed }}"
+              then:
+                - action: notify.mobile_app_sm_a166w
+                  data:
+                    title: Table Drain Alert
+                    message: >-
+                      Table drain pump ran for 30 minutes and the FULL float is still wet.
+                      Pump is now off. Check the pump, its hose and the floats.
       mode: single

@@ -215,7 +215,7 @@ grow_tent_irrigation:
       step: 1
       mode: box
       icon: mdi:counter
-      initial: 0
+      # NO initial: it beats the saved value, so every restart cancelled the daily flush.
 
     # --- Per-stage feed profile (added 2026-06-20) ---
     # Baseline feed-duration + feeds-per-day for each growth stage.

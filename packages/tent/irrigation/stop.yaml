@@ -1,0 +1,199 @@
+tent_irrigation_stop:
+  # ================================================
+  # Stopping and resuming irrigation — the one shared cancel list
+  # ================================================
+  # Added 2026-12-28 (tent audit). Every stop button carried its own copy of the
+  # "what to cancel" list and the copies had drifted: STOP ALL missed Flush Now
+  # and the test cycle, STOP WATER missed the test cycle, and entering
+  # Maintenance mid-feed left the pump running.
+  #
+  # Adding a script that runs the pump or opens a line? Add it to
+  # tent_irrigation_cancel_runs below, AND to the two trips that keep their own
+  # copy on purpose (a safety trip must not depend on a shared script): the
+  # run-time watchdog (safety.yaml) and Flood Stop (control/safety.yaml).
+  #
+  # ORDER MATTERS: cancelling a script skips its remaining steps, including its
+  # own "pump off" and "valve closed". So cancel first, then switch off.
+
+  script:
+    # Cancel every feed, flush and test run; pump off, line valves closed.
+    # Leaves reservoir fills and the table drain alone.
+    tent_irrigation_cancel_runs:
+      alias: Tent Irrigation — Cancel Water Runs
+      icon: mdi:water-off
+      mode: queued
+      fields:
+        air_stir:
+          description: >-
+            Also stop all air and stir. Without it, air and stir stop only if a
+            flush was being prepared (aerate + stir the flush tank before the draw).
+          required: false
+          default: false
+          selector:
+            boolean:
+      sequence:
+        # Read this BEFORE cancelling. The diverter and the flush stir pump are
+        # checked too, because the caller may already have killed the parent run.
+        - variables:
+            stop_air: >-
+              {{ (air_stir | default(false) | bool(false))
+                 or is_state('input_boolean.flush_now_running', 'on')
+                 or is_state('input_boolean.tent_test_cycle_running', 'on')
+                 or is_state('script.run_feed_cycle', 'on')
+                 or is_state('select.air_route_irrigation_tent', 'Feed Air Blocked')
+                 or is_state('switch.flush_stir_pump_irrigation_tent', 'on') }}
+        - action: script.turn_off
+          target:
+            entity_id:
+              - script.tent_irrigation_advance_to_next_feed
+              - script.run_feed_cycle
+              - script.run_feed_now
+              - script.run_flush_now
+              - script.tent_test_cycle
+              - script.tent_feed_line_open
+              - script.tent_flush_line_open
+        - action: switch.turn_off
+          continue_on_error: true
+          target:
+            entity_id: switch.feed_pump_irrigation_tent
+        - action: valve.close_valve
+          continue_on_error: true
+          target:
+            entity_id:
+              - valve.feed_valve_irrigation_tent
+              - valve.feed_return_valve_irrigation_tent
+              - valve.flush_valve_irrigation_tent
+              - valve.flush_drain_valve_irrigation_tent
+        # A cancelled run never clears its own flag, and the next button press
+        # would read as a "stop" toggle.
+        - action: input_boolean.turn_off
+          target:
+            entity_id:
+              - input_boolean.feed_now_running
+              - input_boolean.flush_now_running
+              - input_boolean.tent_test_cycle_running
+        - action: input_text.set_value
+          target:
+            entity_id: input_text.tent_irrigation_status
+          data:
+            value: Idle
+        - if:
+            - condition: template
+              value_template: "{{ stop_air }}"
+          then:
+            - delay:
+                milliseconds: 300
+            - action: script.stop_alternating
+
+    # Everything above plus air, stir and both reservoir fills. The table drain
+    # pump is never touched: it only ever takes water OUT of the tent.
+    tent_irrigation_stop_everything:
+      alias: Tent Irrigation — Stop Everything
+      icon: mdi:power-off
+      mode: queued
+      sequence:
+        - action: valve.close_valve
+          continue_on_error: true
+          target:
+            entity_id:
+              - valve.feed_fill_valve_irrigation_tent
+              - valve.flush_fill_valve_irrigation_tent
+        - action: script.tent_irrigation_cancel_runs
+          data:
+            air_stir: true
+
+    # Point the schedule at the next FUTURE feed. HA never fires a date-time
+    # trigger that is already in the past, so a feed time that went by during a
+    # stop used to mean no feeds at all until the 17:00 Daily Setup, with no
+    # warning. Every "resume" path calls this.
+    tent_irrigation_resume_schedule:
+      alias: Tent Irrigation — Resume Schedule
+      icon: mdi:calendar-refresh
+      mode: queued
+      fields:
+        reason:
+          description: Why a feed may have been missed. Shown in the phone alert.
+          required: false
+          example: STOP WATER was on
+          selector:
+            text:
+      sequence:
+        - condition: state
+          entity_id: input_boolean.tent_irrigation_enabled
+          state: 'on'
+        - variables:
+            missed_ts: "{{ state_attr('input_datetime.next_feed_time', 'timestamp') | float(0) }}"
+            # Up to 24 h back: an old date just means the tent has been idle.
+            missed: >-
+              {% set late = now().timestamp() - missed_ts %}
+              {{ late > 10 and late < 86400 and is_state('script.run_feed_cycle', 'off') }}
+            # Did today's (or last night's) Daily Setup get skipped?
+            setup_missed: >-
+              {% set slot = today_at(states('input_datetime.daily_setup_time')) %}
+              {% if slot > now() %}{% set slot = slot - timedelta(days=1) %}{% endif %}
+              {% set last = state_attr('automation.tent_irrigation_daily_setup_at_lights_on', 'last_triggered') %}
+              {{ last is none or last < slot }}
+        - if:
+            - condition: template
+              value_template: "{{ setup_missed }}"
+          then:
+            # Counts the day and rebuilds the schedule.
+            - action: automation.trigger
+              continue_on_error: true
+              target:
+                entity_id: automation.tent_irrigation_daily_setup_at_lights_on
+          else:
+            - action: script.tent_irrigation_rebuild_feed_schedule
+              continue_on_error: true
+            - action: script.tent_irrigation_set_next_flush
+              continue_on_error: true
+        - if:
+            - condition: template
+              value_template: "{{ missed }}"
+          then:
+            - action: notify.mobile_app_sm_a166w
+              data:
+                title: Feed Missed
+                message: >-
+                  The {{ missed_ts | timestamp_custom('%H:%M') }} feed was missed or cut short
+                  {%- if reason | default('') %} ({{ reason }}){% endif %}.
+                  Next feed {{ state_attr('input_datetime.next_feed_time', 'timestamp') | timestamp_custom('%a %H:%M') }}.
+                  Press Feed Now if the plants need water sooner.
+
+  automation:
+    # Backstop for every path that does not call the script above, and the alert
+    # while a stop is still held.
+    - id: tent_irrigation_missed_feed
+      alias: Tent Irrigation — Missed Feed
+      initial_state: true
+      description: >
+        Every 10 min: if the next feed time is more than 15 min in the past and no
+        feed is running, moves the schedule to the next future feed and sends a
+        phone alert. Runs while STOP ALL or STOP WATER is held too, so a forgotten
+        stop is noticed. Silent in maintenance mode and with irrigation switched off.
+      triggers:
+        - trigger: time_pattern
+          minutes: "/10"
+      conditions:
+        - condition: state
+          entity_id: input_boolean.tent_irrigation_enabled
+          state: 'on'
+        - condition: state
+          entity_id: input_boolean.irrigation_tent_maintenance_mode
+          state: 'off'
+        - condition: state
+          entity_id: script.run_feed_cycle
+          state: 'off'
+        - condition: template
+          value_template: >
+            {{ now().timestamp()
+               - state_attr('input_datetime.next_feed_time', 'timestamp') | float(now().timestamp()) > 900 }}
+      actions:
+        - action: script.tent_irrigation_resume_schedule
+          data:
+            reason: >-
+              {% if is_state('input_boolean.irrigation_tent_kill', 'on') %}STOP ALL is on
+              {%- elif is_state('input_boolean.irrigation_tent_kill_water', 'on') %}STOP WATER is on
+              {%- elif is_state('automation.tent_irrigation_feed_trigger', 'off') %}the feed schedule is switched off; press and release STOP WATER to turn it back on
+              {%- else %}reason unknown{% endif %}
+      mode: single

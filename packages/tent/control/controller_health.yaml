@@ -143,6 +143,14 @@ tent_control_controller_health:
           entity_id: binary_sensor.tent_controller_temp_high
           to: "on"
       actions:
+        # Phone too (2026-12-28): the box can sag long before anyone opens HA.
+        - action: notify.mobile_app_sm_a166w
+          data:
+            title: Tent Controller Box HOT
+            message: >-
+              {{ states('sensor.grow_tent_climate_controller_temperature') | float(0) | round(1) }}°C,
+              limit {{ states('input_number.tent_controller_temp_max') | float(0) | round(0) }}°C.
+              PETG softens around 65°C. Check the vents and the light's heat plume.
         - action: persistent_notification.create
           data:
             notification_id: tent_controller_temp

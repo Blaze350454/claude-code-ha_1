@@ -96,15 +96,28 @@ tent_irrigation_air:
               {% if m <= 0 %}{% set m = states('input_number.air_burst_' ~ tank ~ '_duration') | float(4) %}{% endif %}
               {{ (m * 60) | round | int }}
             air_dt_entity: "{{ 'input_datetime.last_' ~ tank ~ '_air' }}"
+        # STOP AIR/STIR held: no air from any caller. A plain stop, so a flush that
+        # asked for its pre-aeration carries on without it.
+        - if:
+            - condition: state
+              entity_id: input_boolean.irrigation_tent_kill_aeration
+              state: 'on'
+          then:
+            - stop: "STOP AIR/STIR is on"
         # Route the air by pinching the OTHER tank's hose. The valve is named for
         # the hose it blocks, so this mapping is crossed on purpose:
         #   tank=feed  -> "Flush Air Blocked"  (flush pinched, all air reaches feed)
         #   tank=flush -> "Feed Air Blocked"   (feed  pinched, all air reaches flush)
         #
-        # If the ESP32 is offline this action fails and the script aborts HERE,
-        # before the pump is energised. That is the intended behaviour: with the cam
-        # position unknown, do not run the pump. Being offline is separately alerted
-        # by watchdog_irrigation_critical_offline, so this failure is not silent.
+        # With the ESP32 offline the cam position is unknown, so end HERE, before the
+        # pump is energised. Home Assistant does not fail a call to an offline entity,
+        # it skips it silently (corrected 2026-12-28), hence the explicit check. Being
+        # offline is separately alerted by watchdog_irrigation_critical_offline.
+        - if:
+            - condition: template
+              value_template: "{{ not has_value('select.air_route_irrigation_tent') }}"
+          then:
+            - stop: "Air diverter offline"
         - action: select.select_option
           target:
             entity_id: select.air_route_irrigation_tent
@@ -180,7 +193,10 @@ tent_irrigation_air:
             {% else %}
               {% set guard = (states('input_number.pre_feed_lead_duration') | float(7)
                               + states('input_number.feed_settle_duration') | float(3) + 5) * 60 %}
-              {{ (nf - now().timestamp()) > guard }}
+              {# More than 30 min in the past = that feed is not coming (stop held),
+                 so it must not keep the tank without air. #}
+              {% set wait = nf - now().timestamp() %}
+              {{ wait > guard or wait < -1800 }}
             {% endif %}
         # Feed reservoir is due for air (flush is aired only pre-flush, not here)
         - condition: template

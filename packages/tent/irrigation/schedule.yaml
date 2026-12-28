@@ -6,8 +6,10 @@ tent_irrigation_schedule:
         Recomputes today's feed slots from feeds_per_day_2 and the light window,
         then points next_feed_time, current_feed_number and the pre-feed window at
         the next FUTURE feed. Pure schedule math with no day-counter, maintenance
-        or status side effects. Shared by Daily Setup and the
-        Rebuild-on-Feeds-Change automation.
+        or status side effects. Shared by Daily Setup, the feeds/day and feed-stage
+        changes, and every "resume" path (stop.yaml).
+      # queued: callers overlap, and a dropped call would leave a stale feed time.
+      mode: queued
       sequence:
         - variables:
             feeds_requested: '{{ states(''input_number.feeds_per_day_2'') | int }}'
@@ -153,7 +155,7 @@ tent_irrigation_schedule:
             entity_id: input_datetime.next_flush_time
           data:
             datetime: "{{ next_flush_dt }}"
-      mode: single
+      mode: queued
       icon: mdi:water-sync
   automation:
     - id: automation.irrigation_daily_setup
@@ -176,9 +178,19 @@ tent_irrigation_schedule:
           entity_id: input_boolean.tent_irrigation_enabled
           state: 'on'
       actions:
-        - action: automation.turn_on
-          target:
-            entity_id: automation.tent_irrigation_maintenance_cycle
+        # Lights-off cleanup switched the stir cycle off. Back on, unless something is
+        # holding it: STOP AIR/STIR used to be undone here every day at 17:00.
+        - if:
+            - condition: state
+              entity_id:
+                - input_boolean.irrigation_tent_kill
+                - input_boolean.irrigation_tent_kill_aeration
+                - input_boolean.irrigation_tent_maintenance_mode
+              state: 'off'
+          then:
+            - action: automation.turn_on
+              target:
+                entity_id: automation.tent_irrigation_maintenance_cycle
         # Feed-slot math is shared with script.tent_irrigation_rebuild_feed_schedule.
         - action: script.tent_irrigation_rebuild_feed_schedule
         - variables:
@@ -243,35 +255,16 @@ tent_irrigation_schedule:
         - at: input_datetime.veg_lights_off_time
           trigger: time
       actions:
-        - action: script.stop_alternating
-        - action: script.turn_off
-          target:
-            entity_id:
-              - script.run_feed_cycle
-          data: {}
-        - action: switch.turn_off
-          target:
-            entity_id:
-              - switch.feed_pump_irrigation_tent
-              - switch.air_pump_irrigation_tent
-              - switch.feed_stir_pump_irrigation_tent
-              - switch.flush_stir_pump_irrigation_tent
-          data: {}
-        - action: valve.close_valve
-          target:
-            entity_id:
-              - valve.feed_valve_irrigation_tent
-              - valve.flush_valve_irrigation_tent
-              - valve.flush_drain_valve_irrigation_tent
-              - valve.feed_return_valve_irrigation_tent
+        # The stir cycle first, or it would move on to its next tank.
         - action: automation.turn_off
           target:
             entity_id: automation.tent_irrigation_maintenance_cycle
           data:
             stop_actions: true
-        - action: input_text.set_value
-          target:
-            entity_id: input_text.tent_irrigation_status
+        # Every run that uses the pump (scheduled feed, Feed Now, Flush Now, test
+        # cycle), the line valves, and all air + stir. A reservoir fill started by
+        # hand is left alone: it has its own full-float and time limits.
+        - action: script.tent_irrigation_cancel_runs
           data:
-            value: Idle
+            air_stir: true
       mode: single

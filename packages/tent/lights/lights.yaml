@@ -2,25 +2,23 @@ tent_lights:
   automation:
     - id: '1772302120351'
       alias: Tent Lights Transition
-      description: 'Advances transition each day when tent lights go off — reduces light period by 1 hour until Flower mode
-
-        '
+      description: >
+        Advances transition each day at the scheduled lights-off time — reduces the light
+        period by 1 hour until Flower mode. Runs from the clock, not from the lights
+        (2026-12-28): if Chilled reported off before HLG the day was skipped, and Chilled
+        dropping off Wi-Fi and coming back counted an extra one.
       triggers:
-        - trigger: state
-          entity_id: light.chilled
-          to: 'off'
-          id: light_off
+        - trigger: time
+          at: input_datetime.veg_lights_off_time
       conditions:
         - condition: state
           entity_id: input_select.grow_tent_growth_stage
           state: Transition
-        - condition: state
-          entity_id: light.chilled
-          state: 'off'
-        - condition: state
-          entity_id: light.hlg
-          state: 'off'
       actions:
+        # Moving the off time re-arms every trigger set on it, so let the others that
+        # are due right now (Lights Off Cleanup) go first.
+        - delay:
+            seconds: 5
         - choose:
             - conditions:
                 - condition: template
@@ -71,6 +69,85 @@ tent_lights:
         transition_day: '{{ states(''input_number.transition_day_counter'') | int }}'
         new_off_time: "{{ '%02d:%02d:00' | format(\n  (states('input_datetime.veg_lights_off_time').split(':')[0] | int - 1) % 24,\n  states('input_datetime.veg_lights_off_time').split(':')[1] | int\n) }}\n"
       mode: single
+    - id: tent_lights_window_sync
+      alias: Tent Lights Window Sync
+      description: >
+        Irrigation plans feeds, flushes and its lights-off cleanup from the VEG light
+        times only, while the lights follow the FLOWER times in flower. So in flower this
+        copies the flower times over. Going back to a veg stage it restores an 18 h day,
+        because Transition had cut it to 12 h and left it there for the next grow.
+      triggers:
+        - trigger: state
+          entity_id: input_select.grow_tent_growth_stage
+          to:
+            - Early Flower
+            - Flower
+            - Late Flower
+          not_from:
+            - unavailable
+            - unknown
+          id: flower
+        - trigger: state
+          entity_id:
+            - input_datetime.flower_lights_on_time
+            - input_datetime.flower_lights_off_time
+          not_from:
+            - unavailable
+            - unknown
+          id: flower
+        - trigger: state
+          entity_id: input_select.grow_tent_growth_stage
+          from:
+            - Transition
+            - Early Flower
+            - Flower
+            - Late Flower
+          to:
+            - Seedling
+            - Early Veg
+            - Veg
+          id: veg
+      conditions:
+        - condition: template
+          value_template: >
+            {{ trigger.id == 'veg'
+               or states('input_select.grow_tent_growth_stage') in ['Early Flower', 'Flower', 'Late Flower'] }}
+      actions:
+        # Same reason as above: let a lights-off trigger due right now go first.
+        - delay:
+            seconds: 5
+        - choose:
+            - conditions:
+                - condition: trigger
+                  id: veg
+              sequence:
+                - action: input_datetime.set_datetime
+                  target:
+                    entity_id: input_datetime.veg_lights_off_time
+                  data:
+                    time: >-
+                      {{ (today_at(states('input_datetime.veg_lights_on_time'))
+                          + timedelta(hours=18)).strftime('%H:%M:%S') }}
+          default:
+            - action: input_datetime.set_datetime
+              target:
+                entity_id: input_datetime.veg_lights_on_time
+              data:
+                time: "{{ states('input_datetime.flower_lights_on_time') }}"
+            - action: input_datetime.set_datetime
+              target:
+                entity_id: input_datetime.veg_lights_off_time
+              data:
+                time: "{{ states('input_datetime.flower_lights_off_time') }}"
+        - action: input_number.set_value
+          target:
+            entity_id: input_number.transition_day_counter
+          data:
+            value: 0
+        - action: script.tent_irrigation_resume_schedule
+          data:
+            reason: the light schedule changed
+      mode: restart
     - id: '1772302862266'
       alias: Tent Lights Auto
       description: Controls tent lights on/off based on veg/flower/transition schedule
