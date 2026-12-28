@@ -1,0 +1,39 @@
+system_phone_alerts:
+  # ------------------------------------------------------------------------
+  # Phone alert list
+  #
+  # Remembers the last 12 alerts sent to a phone, whatever sent them:
+  # automations, scripts, or something outside Home Assistant through the API.
+  # A desktop PC reads the list and shows each alert as a Windows notification,
+  # including the ones sent while it was off. Nothing that sends alerts has to
+  # know about it.
+  #
+  # Entries are oldest first: at (UTC), title, message. Messages are cut at 900
+  # characters, so the list stays under the 16 KB of attributes the recorder
+  # accepts.
+  # ------------------------------------------------------------------------
+  template:
+    - triggers:
+        - trigger: event
+          event_type: call_service
+          event_data:
+            domain: notify
+      conditions:
+        # notify.persistent_notification only writes under the bell, never to a phone.
+        - condition: template
+          value_template: "{{ trigger.event.data.service != 'persistent_notification' }}"
+      sensor:
+        - name: "Phone Alerts"
+          unique_id: phone_alerts
+          icon: mdi:cellphone-message
+          device_class: timestamp
+          state: "{{ trigger.event.time_fired.isoformat() }}"
+          attributes:
+            alerts: >-
+              {% set sent = trigger.event.data.service_data %}
+              {% set entry = {
+                'at': trigger.event.time_fired.isoformat(),
+                'title': (sent.get('title') or '') | string,
+                'message': ((sent.get('message') or '') | string)[:900]
+              } %}
+              {{ ((this.attributes.get('alerts') or []) + [entry])[-12:] }}
